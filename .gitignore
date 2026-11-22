@@ -73,3 +73,6 @@ __pycache__/
 # 本地工具产物
 rf2.json.tmp
 *.tmp
+
+# 本地临时文件
+staged.txt
