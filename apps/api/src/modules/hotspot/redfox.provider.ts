@@ -354,12 +354,31 @@ export class RedFoxProvider extends BaseProvider {
       // 业务失败
       if (code !== REDFOX_OK) {
         const msg = (payload as { msg?: string }).msg ?? `code=${code}`;
+
+        // ⚠️ 这里必须区分「参数错」和「上游故障」。
+        //
+        // 早期把业务失败一律标成 retryable=false，理由是「业务错误重试没意义」。
+        // 但红狐**上游自己挂掉时也返回业务错误码**（HTTP 200 + code≠2000），
+        // 于是降级链在整个故障期间完全失效 —— 实测 133 次主源失败，
+        // 只触发了 1 次降级，用户看到的效果就是「降级机制形同虚设」。
+        //
+        // 判断策略：先看有没有故障类字眼（异常/超时/系统/不可用），
+        // 有就按可重试处理；只有明确的参数类错误才不可重试。
+        // 判断不准时**优先可重试** —— 降级到备用源的代价远小于整条链失效。
+        const isUpstreamFault =
+          /异常|超时|失败|系统|不可用|繁忙|internal|timeout|unavailable/i.test(
+            msg,
+          );
+        const looksLikeParamIssue =
+          !isUpstreamFault &&
+          /参数|不存在|无权限|非法|格式|缺少|invalid|forbidden/i.test(msg);
+
         throw new ProviderError(
-          'UPSTREAM_ERROR',
+          looksLikeParamIssue ? 'INVALID_ARGUMENT' : 'UPSTREAM_ERROR',
           `红狐接口 ${path} 返回错误：${msg}`,
           this.descriptor.id,
           undefined,
-          false,
+          !looksLikeParamIssue,
           payload,
         );
       }
