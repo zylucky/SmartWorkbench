@@ -15,6 +15,7 @@ import {
   type Topic,
   type UpdateTopicRequest,
 } from '@shuzi/contracts';
+import { RequirePermission } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { TopicsService } from './topics.service';
 
@@ -24,6 +25,7 @@ import { TopicsService } from './topics.service';
  * 从热点作品一键收藏 → 状态流转（草稿 / 待做 / 已用 / 归档）→ 交给生成模块。
  */
 @Controller('api/v1/topics')
+@RequirePermission('generation:run')
 export class TopicsController {
   constructor(private readonly topics: TopicsService) {}
 

@@ -175,6 +175,15 @@ export const PROVIDER_ERROR_CODES = [
   'INVALID_ARGUMENT',
   'NOT_FOUND',
   'UNKNOWN',
+  /*
+   * 管理端鉴权专用错误码。
+   *
+   * 为什么不复用 AUTH_FAILED：那个码表示「上游服务商的 Key 无效」，
+   * 前端会提示「请到服务配置检查 Key」。登录态失效是另一回事 ——
+   * 前端要去登录页，混淆了会让用户一头雾水。
+   */
+  'UNAUTHENTICATED', // 未登录 / 会话过期 / 已被踢下线
+  'FORBIDDEN', // 已登录但没有该操作权限
 ] as const;
 
 export const providerErrorCodeSchema = z.enum(PROVIDER_ERROR_CODES);
@@ -784,3 +793,192 @@ export const pagedSchema = <T extends z.ZodTypeAny>(item: T) =>
     pagination: paginationSchema,
   });
 export type Paged<T> = { items: z.infer<T>[]; pagination: Pagination };
+
+/**
+ * 已推导过的分页结果。
+ *
+ * Paged<T> 的 T 是 Zod schema，接口层拿到的是推导后的数据模型，
+ * 直接写 Paged<UserView> 会得到 unknown[] —— 所以单独给一个数据类型。
+ */
+export type PagedResult<T> = { items: T[]; pagination: Pagination };
+
+/* ────────────────────────── 管理端鉴权 ────────────────────────── */
+
+/**
+ * 权限码。
+ *
+ * 与后端菜单种子（apps/api/src/modules/auth/menu-seed.ts）一一对应，
+ * 前端只用于「按权限显隐」，真正的校验在后端守卫。
+ */
+export const PERMISSIONS = [
+  'hotspot:view',
+  'hotspot:analyze',
+  'generation:run',
+  'compose:view',
+  'compose:run',
+  'settings:view',
+  'settings:write',
+  'system:user',
+  'system:role',
+  'system:audit',
+] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+
+export const loginInputSchema = z.object({
+  username: z.string().trim().min(1, '请输入账号').max(64),
+  password: z.string().min(1, '请输入密码').max(128),
+});
+export type LoginInput = z.infer<typeof loginInputSchema>;
+
+export const changePasswordInputSchema = z.object({
+  oldPassword: z.string().min(1),
+  newPassword: z.string().min(12, '新密码至少 12 位').max(128),
+});
+export type ChangePasswordInput = z.infer<typeof changePasswordInputSchema>;
+
+/** 菜单节点 —— 同时承载页面与按钮权限 */
+export interface MenuNode {
+  id: string;
+  code: string;
+  name: string;
+  path: string;
+  icon: string;
+  sort: number;
+  type: 'menu' | 'action';
+  children?: MenuNode[];
+}
+
+export const menuNodeSchema: z.ZodType<MenuNode> = z.lazy(() =>
+  z.object({
+    id: z.string(),
+    code: z.string(),
+    name: z.string(),
+    path: z.string().default(''),
+    icon: z.string().default(''),
+    sort: z.number().int().default(0),
+    type: z.enum(['menu', 'action']).default('menu'),
+    children: z.array(menuNodeSchema).optional(),
+  }),
+);
+
+export const roleBriefSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  name: z.string(),
+});
+export type RoleBrief = z.infer<typeof roleBriefSchema>;
+
+/** 当前登录人 —— /auth/me 的主体 */
+export const authUserSchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  displayName: z.string(),
+  mustChangePassword: z.boolean().default(false),
+  roles: z.array(roleBriefSchema).default([]),
+  permissions: z.array(z.string()).default([]),
+  lastLoginAt: z.string().optional(),
+});
+export type AuthUser = z.infer<typeof authUserSchema>;
+
+export const loginResultSchema = z.object({
+  user: authUserSchema,
+  menus: z.array(menuNodeSchema),
+});
+export type LoginResult = z.infer<typeof loginResultSchema>;
+
+/** 会话列表项（本人设备管理 / 超管踢下线） */
+export const sessionViewSchema = z.object({
+  id: z.string(),
+  ip: z.string().default(''),
+  userAgent: z.string().default(''),
+  lastSeenAt: z.string(),
+  expiresAt: z.string(),
+  current: z.boolean().default(false),
+});
+export type SessionView = z.infer<typeof sessionViewSchema>;
+
+/** 账号管理列表项 */
+export const userViewSchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  displayName: z.string(),
+  status: z.enum(['active', 'disabled']),
+  mustChangePassword: z.boolean(),
+  roles: z.array(roleBriefSchema).default([]),
+  lastLoginAt: z.string().optional(),
+  lastLoginIp: z.string().optional(),
+  createdAt: z.string(),
+});
+export type UserView = z.infer<typeof userViewSchema>;
+
+export const createUserInputSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .min(3, '账号至少 3 位')
+    .max(64)
+    .regex(/^[a-zA-Z0-9_.-]+$/, '账号只能包含字母、数字、下划线、点、短横线'),
+  displayName: z.string().trim().min(1, '请填写姓名').max(64),
+  password: z.string().min(12, '初始密码至少 12 位').max(128),
+  roleIds: z.array(z.string()).min(1, '至少分配一个角色'),
+  mustChangePassword: z.boolean().default(true),
+});
+export type CreateUserInput = z.infer<typeof createUserInputSchema>;
+
+export const updateUserInputSchema = z.object({
+  displayName: z.string().trim().min(1).max(64).optional(),
+  roleIds: z.array(z.string()).optional(),
+  status: z.enum(['active', 'disabled']).optional(),
+});
+export type UpdateUserInput = z.infer<typeof updateUserInputSchema>;
+
+export const resetPasswordInputSchema = z.object({
+  newPassword: z.string().min(12, '密码至少 12 位').max(128),
+});
+export type ResetPasswordInput = z.infer<typeof resetPasswordInputSchema>;
+
+/** 角色管理 */
+export const roleViewSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  name: z.string(),
+  description: z.string().default(''),
+  isBuiltin: z.boolean().default(false),
+  userCount: z.number().int().default(0),
+  menuCodes: z.array(z.string()).default([]),
+});
+export type RoleView = z.infer<typeof roleViewSchema>;
+
+export const createRoleInputSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(32)
+    .regex(/^[a-z0-9_]+$/, '角色标识只能用小写字母、数字、下划线'),
+  name: z.string().trim().min(1, '请填写角色名称').max(32),
+  description: z.string().trim().max(200).default(''),
+  menuCodes: z.array(z.string()).default([]),
+});
+export type CreateRoleInput = z.infer<typeof createRoleInputSchema>;
+
+export const updateRoleInputSchema = z.object({
+  name: z.string().trim().min(1).max(32).optional(),
+  description: z.string().trim().max(200).optional(),
+  menuCodes: z.array(z.string()).optional(),
+});
+export type UpdateRoleInput = z.infer<typeof updateRoleInputSchema>;
+
+/** 操作日志 */
+export const auditLogViewSchema = z.object({
+  id: z.string(),
+  actorId: z.string().optional(),
+  actorName: z.string().default(''),
+  action: z.string(),
+  targetType: z.string().default(''),
+  targetId: z.string().default(''),
+  ip: z.string().default(''),
+  detail: z.unknown().optional(),
+  createdAt: z.string(),
+});
+export type AuditLogView = z.infer<typeof auditLogViewSchema>;

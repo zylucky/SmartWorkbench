@@ -21,6 +21,7 @@ import { RenderJobStore } from '../jobs/render-job.store';
 import { FfmpegService } from './ffmpeg.service';
 import { MaterialLibraryService } from './material-library.service';
 import { LocalComposeSettings } from './local-settings.service';
+import { RequirePermission } from '../auth/auth.decorators';
 
 /**
  * 成片模块 API。
@@ -32,6 +33,7 @@ import { LocalComposeSettings } from './local-settings.service';
  *  - 手动触发一次合成（便于调试与验证）
  */
 @Controller('api/v1/compose')
+@RequirePermission('compose:view')
 export class ComposeController {
   constructor(
     private readonly registry: ProviderRegistry,
@@ -300,6 +302,7 @@ export class ComposeController {
    * 前端填好参数点一下就能看到结果，不用等队列。
    */
   @Post('run')
+  @RequirePermission('compose:run')
   async run(
     @Body()
     body: {

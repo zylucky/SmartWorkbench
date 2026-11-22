@@ -7,6 +7,7 @@ import {
   type PublishRecord,
   type PublishRequest,
 } from '@shuzi/contracts';
+import { RequirePermission } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { PublishService } from './publish.service';
 
@@ -17,6 +18,7 @@ import { PublishService } from './publish.service';
  * 放在一起前端不用记两套前缀，语义也更连贯。
  */
 @Controller('api/v1/compose')
+@RequirePermission('compose:view')
 export class PublishController {
   constructor(private readonly publishService: PublishService) {}
 
@@ -51,6 +53,7 @@ export class PublishController {
    * 前端拿返回的 id 轮询 `GET /compose/jobs/:id/publishes`。
    */
   @Post('jobs/:id/publish')
+  @RequirePermission('compose:run')
   async publish(
     @Param('id') id: string,
     @Body(new ZodValidationPipe(publishRequestSchema))

@@ -120,7 +120,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
       case 'CONFIG_MISSING':
         return HttpStatus.PRECONDITION_FAILED;
       case 'AUTH_FAILED':
+        /**
+         * 注意：这里**不能**用 401。
+         * 401 现在专指「登录态失效」，前端收到就跳登录页；
+         * 上游服务商 Key 无效属于业务错误，用 422 区分开，
+         * 否则用户会莫名其妙被踢出工作台。
+         */
+        return HttpStatus.UNPROCESSABLE_ENTITY;
+      case 'UNAUTHENTICATED':
         return HttpStatus.UNAUTHORIZED;
+      case 'FORBIDDEN':
+        return HttpStatus.FORBIDDEN;
       case 'QUOTA_EXHAUSTED':
         return HttpStatus.PAYMENT_REQUIRED;
       case 'RATE_LIMITED':
@@ -137,8 +147,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
   }
 
   private codeOfStatus(status: number): ProviderErrorCode {
+    if (status === 401) return 'UNAUTHENTICATED';
+    if (status === 403) return 'FORBIDDEN';
     if (status === 400) return 'INVALID_ARGUMENT';
-    if (status === 401 || status === 403) return 'AUTH_FAILED';
     if (status === 402) return 'QUOTA_EXHAUSTED';
     if (status === 404) return 'NOT_FOUND';
     if (status === 429) return 'RATE_LIMITED';

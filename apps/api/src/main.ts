@@ -3,6 +3,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 import { EnvProviderBootstrap } from './modules/providers/env-provider.bootstrap';
+import { AuthBootstrap } from './modules/auth/auth.bootstrap';
 
 /**
  * 应用入口。
@@ -52,6 +53,11 @@ async function bootstrap(): Promise<void> {
   // 这样 ProviderRegistry 的 hydrate() 已经跑完，配置能正确写进内存
   const envBootstrap = app.get(EnvProviderBootstrap);
   await envBootstrap.bootstrap();
+
+  // 认证体系初始化：同步菜单与内置角色、按需创建超管账号。
+  // 放在服务商配置之后，两者互不依赖，但都要求模块完全就绪。
+  const authBootstrap = app.get(AuthBootstrap);
+  await authBootstrap.bootstrap();
 
   logger.log(`智能工作台后端已启动 → http://localhost:${port}/api/v1`);
   logger.log(`健康检查 → http://localhost:${port}/api/v1/health`);

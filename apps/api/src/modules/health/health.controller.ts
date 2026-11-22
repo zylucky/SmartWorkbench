@@ -1,5 +1,6 @@
 import { Controller, Get, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import { Public, RequirePermission } from '../auth/auth.decorators';
 import { ProviderRegistry } from '../../providers/provider.registry';
 import {
   InfraHealthService,
@@ -28,6 +29,8 @@ export class HealthController {
     private readonly registry: ProviderRegistry,
   ) {}
 
+  /** 探活与依赖状态：必须公开，负载均衡不会带 Cookie */
+  @Public()
   @Get()
   async check(@Res({ passthrough: true }) res: Response) {
     const checks = await this.infra.checkAll();
@@ -53,12 +56,14 @@ export class HealthController {
   }
 
   /** 轻量探活：不查数据库，供负载均衡高频调用 */
+  @Public()
   @Get('live')
   live() {
     return { status: 'ok', uptime: process.uptime() };
   }
 
   /** 平台状态快照：Provider / 配置 / 能力覆盖 */
+  @RequirePermission('settings:view')
   @Get('status')
   status() {
     const descriptors = this.registry.listDescriptors();

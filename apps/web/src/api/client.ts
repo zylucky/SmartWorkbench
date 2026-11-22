@@ -30,6 +30,8 @@ const CODE_MESSAGES: Record<ProviderErrorCode, string> = {
   INVALID_ARGUMENT: '参数有误',
   NOT_FOUND: '请求的内容不存在',
   UNKNOWN: '发生未知错误',
+  UNAUTHENTICATED: '登录已过期，请重新登录',
+  FORBIDDEN: '当前账号没有该操作权限',
 };
 
 export class ApiRequestError extends Error {
@@ -47,12 +49,16 @@ export class ApiRequestError extends Error {
 const instance: AxiosInstance = axios.create({
   baseURL: API_BASE,
   timeout: 60_000,
+  // 会话走 HttpOnly Cookie，必须允许携带凭据
+  withCredentials: true,
   headers: { 'Content-Type': 'application/json' },
 });
 
 /** 请求拦截：注入 traceId 与租户信息 */
 instance.interceptors.request.use((config) => {
   config.headers.set('X-Client', 'smart-workbench-web');
+  // 配合后端 Origin 校验，作为 CSRF 的第二道防线
+  config.headers.set('X-Requested-With', 'XMLHttpRequest');
   return config;
 });
 
@@ -65,6 +71,18 @@ instance.interceptors.response.use(
     const requestId =
       (error.response?.headers?.['x-request-id'] as string | undefined) ??
       payload?.requestId;
+
+    /**
+     * 401 = 登录态失效（过期 / 被踢 / 改密后其它设备）。
+     * 统一清理并跳登录页；登录接口自身的 401 是「账号密码错」，不跳转。
+     * 这里用动态 import，避免 store ↔ client 的循环依赖。
+     */
+    if (
+      status === 401 &&
+      !String(error.config?.url ?? '').includes('/auth/login')
+    ) {
+      void handleUnauthorized();
+    }
 
     // 网络层错误（后端没起来）
     if (!error.response) {
@@ -154,3 +172,19 @@ export async function del<T>(
 }
 
 export { instance as http };
+
+/** 登录态失效：清理本地状态并跳登录页（保留原地址便于回跳） */
+async function handleUnauthorized(): Promise<void> {
+  try {
+    const { useAuthStore } = await import('@/stores/auth');
+    useAuthStore().resetLocal();
+  } catch {
+    // store 尚未初始化时忽略
+  }
+  if (!window.location.pathname.startsWith('/login')) {
+    const redirect = encodeURIComponent(
+      window.location.pathname + window.location.search,
+    );
+    window.location.replace(`/login?redirect=${redirect}`);
+  }
+}

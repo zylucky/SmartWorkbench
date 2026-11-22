@@ -8,9 +8,11 @@ import {
 } from '@shuzi/contracts';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { OrchestratorService } from './orchestrator.service';
+import { RequirePermission } from '../auth/auth.decorators';
 import { BUILTIN_PIPELINES, getPipeline } from './pipelines';
 
 @Controller('api/v1/generation')
+@RequirePermission('generation:run')
 export class GenerationController {
   constructor(private readonly orchestrator: OrchestratorService) {}
 

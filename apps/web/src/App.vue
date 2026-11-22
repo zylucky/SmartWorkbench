@@ -1,25 +1,60 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
+import type { MenuNode } from '@shuzi/contracts';
+import { useAuthStore } from '@/stores/auth';
 
 /**
- * 应用外壳：顶部导航 + 路由出口。
- * 布局还原原型的顶栏结构（logo + 四个 Tab）。
+ * 应用外壳。
+ *
+ * 导航不再是写死的四个 Tab，而是由 /auth/me 返回的菜单树渲染 ——
+ * 角色被收回权限后，入口立即消失（真正的拦截在后端）。
+ * 登录页与强制改密页不显示外壳。
  */
 const route = useRoute();
+const router = useRouter();
+const auth = useAuthStore();
 
-const tabs = [
-  { name: 'hotspot', label: '热点追踪', icon: 'TrendCharts' },
-  { name: 'generation', label: '一站式生成', icon: 'MagicStick' },
-  { name: 'compose', label: '成片', icon: 'VideoCamera' },
-  { name: 'settings', label: '服务配置', icon: 'Setting' },
-];
+const bare = computed(
+  () => route.meta.public === true || route.name === 'change-password',
+);
 
-const activeTab = computed(() => String(route.name ?? 'hotspot'));
+const visibleMenus = computed<MenuNode[]>(() => auth.menus);
+
+function isActive(menu: MenuNode): boolean {
+  if (menu.children?.length) {
+    return menu.children.some((c) => isActive(c));
+  }
+  if (!menu.path) return false;
+  return route.path === menu.path || route.path.startsWith(`${menu.path}/`);
+}
+
+function go(path?: string): void {
+  if (path) void router.push(path);
+}
+
+async function onLogout(): Promise<void> {
+  await auth.logout();
+  await router.replace({ name: 'login' });
+}
+
+async function onChangePassword(): Promise<void> {
+  await router.push({ name: 'change-password' });
+}
+
+const roleNames = computed(() => {
+  const names = auth.user?.roles.map((r) => r.name).join(' / ') ?? '';
+  // 超管的角色名与姓名往往一样，重复显示没必要
+  return names === auth.user?.displayName ? '' : names;
+});
 </script>
 
 <template>
-  <div class="app-shell">
+  <div v-if="bare" class="app-shell bare">
+    <RouterView />
+  </div>
+
+  <div v-else class="app-shell">
     <header class="app-header">
       <div class="logo">
         <svg
@@ -59,20 +94,68 @@ const activeTab = computed(() => String(route.name ?? 'hotspot'));
       </div>
 
       <nav class="app-nav">
-        <RouterLink
-          v-for="t in tabs"
-          :key="t.name"
-          :to="{ name: t.name }"
-          class="nav-item"
-          :class="{ active: activeTab === t.name }"
-        >
-          <el-icon><component :is="t.icon" /></el-icon>
-          <span>{{ t.label }}</span>
-        </RouterLink>
+        <template v-for="m in visibleMenus" :key="m.code">
+          <el-dropdown
+            v-if="m.children?.length"
+            trigger="hover"
+            popper-class="nav-dropdown"
+          >
+            <span class="nav-item" :class="{ active: isActive(m) }">
+              <el-icon><component :is="m.icon || 'Menu'" /></el-icon>
+              <span>{{ m.name }}</span>
+              <el-icon class="nav-caret"><ArrowDown /></el-icon>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="child in m.children"
+                  :key="child.code"
+                  :class="{ 'is-active': isActive(child) }"
+                  @click="go(child.path)"
+                >
+                  {{ child.name }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+
+          <RouterLink
+            v-else
+            :to="m.path || '/'"
+            class="nav-item"
+            :class="{ active: isActive(m) }"
+          >
+            <el-icon><component :is="m.icon || 'Menu'" /></el-icon>
+            <span>{{ m.name }}</span>
+          </RouterLink>
+        </template>
       </nav>
 
       <div class="header-right">
         <el-tag type="info" effect="plain" size="small">MVP</el-tag>
+
+        <el-dropdown trigger="click">
+          <span class="user-chip">
+            <span class="avatar">{{
+              (auth.user?.displayName || '?').slice(0, 1)
+            }}</span>
+            <span class="user-meta">
+              <span class="user-name">{{ auth.user?.displayName }}</span>
+              <span v-if="roleNames" class="user-role">{{ roleNames }}</span>
+            </span>
+            <el-icon class="nav-caret"><ArrowDown /></el-icon>
+          </span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item @click="onChangePassword"
+                >修改密码</el-dropdown-item
+              >
+              <el-dropdown-item divided @click="onLogout"
+                >退出登录</el-dropdown-item
+              >
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </header>
 
@@ -96,6 +179,10 @@ const activeTab = computed(() => String(route.name ?? 'hotspot'));
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+
+.app-shell.bare {
+  overflow: auto;
 }
 
 .app-header {
@@ -155,6 +242,7 @@ const activeTab = computed(() => String(route.name ?? 'hotspot'));
   font-size: 13px;
   color: #646a73;
   text-decoration: none;
+  cursor: pointer;
   transition:
     background 0.15s,
     color 0.15s;
@@ -171,10 +259,59 @@ const activeTab = computed(() => String(route.name ?? 'hotspot'));
   font-weight: 500;
 }
 
+.nav-caret {
+  font-size: 12px;
+  color: #8f959e;
+}
+
 .header-right {
   display: flex;
   align-items: center;
+  gap: 12px;
+}
+
+.user-chip {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  outline: none;
+}
+
+.user-chip:hover {
+  background: #f2f3f5;
+}
+
+.avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #eaf0ff;
+  color: #2b5aed;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.user-name {
+  font-size: 12px;
+  color: #1f2329;
+}
+
+.user-role {
+  font-size: 10px;
+  color: #8f959e;
 }
 
 .app-main {
@@ -185,5 +322,13 @@ const activeTab = computed(() => String(route.name ?? 'hotspot'));
 
 .page-loading {
   padding: 24px;
+}
+</style>
+
+<style>
+/* 下拉菜单里高亮当前所在分组 */
+.nav-dropdown .el-dropdown-menu__item.is-active {
+  color: #2b5aed;
+  background: #eaf0ff;
 }
 </style>

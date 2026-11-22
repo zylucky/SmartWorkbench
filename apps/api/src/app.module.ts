@@ -18,6 +18,10 @@ import { ComposeModule } from './modules/compose/compose.module';
 import { PublishModule } from './modules/publish/publish.module';
 import { TopicsModule } from './modules/topics/topics.module';
 import { JobsModule } from './modules/jobs/jobs.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { UsersModule } from './modules/users/users.module';
+import { RolesModule } from './modules/roles/roles.module';
+import { AuditModule } from './modules/audit/audit.module';
 
 /**
  * 应用根模块。
@@ -51,6 +55,10 @@ import { JobsModule } from './modules/jobs/jobs.module';
     ScheduleModule.forRoot(),
     PrismaModule,
     ProviderModule,
+    // 审计是全局模块，必须在业务模块之前注册，供其它模块注入 AuditService
+    AuditModule,
+    // AuthModule 里的 AuthGuard 通过 APP_GUARD 全局生效 —— 默认所有接口都要登录
+    AuthModule,
     HealthModule,
     HotspotModule,
     GenerationModule,
@@ -60,6 +68,8 @@ import { JobsModule } from './modules/jobs/jobs.module';
     PublishModule,
     TopicsModule,
     JobsModule,
+    UsersModule,
+    RolesModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { runPipelineRequestSchema } from '@shuzi/contracts';
+import { RequirePermission } from '../auth/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { RenderQueueService } from './render-queue.service';
 import type { RunPipelineRequest } from '@shuzi/contracts';
@@ -13,11 +14,13 @@ import type { RunPipelineRequest } from '@shuzi/contracts';
  * 适合耗时长的任务（成片）。
  */
 @Controller('api/v1/jobs')
+@RequirePermission('compose:view')
 export class JobsController {
   constructor(private readonly queue: RenderQueueService) {}
 
   /** 提交渲染任务 */
   @Post('render')
+  @RequirePermission('compose:run')
   async enqueue(
     @Body(new ZodValidationPipe(runPipelineRequestSchema))
     body: RunPipelineRequest,
@@ -45,6 +48,7 @@ export class JobsController {
 
   /** 取消任务 */
   @Post('cancel/:runId')
+  @RequirePermission('compose:run')
   async cancel(runId: string): Promise<unknown> {
     const ok = await this.queue.cancel(runId);
     return { ok };

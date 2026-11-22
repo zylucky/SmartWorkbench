@@ -87,6 +87,11 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-shuzi}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-shuzi}?connect_timeout=5
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       PROVIDER_MASTER_KEY: ${PROVIDER_MASTER_KEY:?必须在 .env.production 中设置}
+      # 初始超管：缺失时生产环境会拒绝启动（避免默认弱口令）
+      SUPER_ADMIN_USERNAME: ${SUPER_ADMIN_USERNAME:?必须在 .env.production 中设置}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:?必须在 .env.production 中设置}
+      SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-120}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       # 成片工作目录与素材库（挂卷，见下方 volumes）
       COMPOSE_WORK_DIR: /app/storage/work

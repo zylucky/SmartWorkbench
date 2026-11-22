@@ -19,6 +19,7 @@ import {
   type ProviderDescriptor,
   type ProviderHealthView,
 } from '@shuzi/contracts';
+import { RequirePermission } from '../auth/auth.decorators';
 import { ProviderRegistry } from '../../providers/provider.registry';
 import { SecretStore } from '../../providers/secret.store';
 import { CallAuditService } from '../../providers/call-audit.service';
@@ -31,6 +32,7 @@ import { CallAuditService } from '../../providers/call-audit.service';
  * - PUT 时 secrets 留空 = 保持原密钥不变（支持原地轮换，不重建配置）。
  */
 @Controller('api/v1/providers')
+@RequirePermission('settings:view')
 export class ProvidersController {
   constructor(
     private readonly registry: ProviderRegistry,
@@ -52,6 +54,7 @@ export class ProvidersController {
 
   /** 新建或更新一个配置实例 */
   @Put('configs/:id')
+  @RequirePermission('settings:write')
   async upsertConfig(
     @Param('id') id: string,
     @Body()
@@ -93,6 +96,7 @@ export class ProvidersController {
 
   /** 连通性测试：立即用这份配置打一次上游 */
   @Post('configs/:id/health-check')
+  @RequirePermission('settings:write')
   async healthCheck(@Param('id') id: string): Promise<unknown> {
     const config = this.registry.getConfig(id);
     if (!config) return { ok: false, detail: '配置不存在' };
@@ -129,6 +133,7 @@ export class ProvidersController {
   }
 
   @Delete('configs/:id')
+  @RequirePermission('settings:write')
   async deleteConfig(@Param('id') id: string): Promise<{ ok: boolean }> {
     await this.registry.removeConfig(id);
     return { ok: true };
@@ -141,6 +146,7 @@ export class ProvidersController {
   }
 
   @Put('routes/:capability')
+  @RequirePermission('settings:write')
   async setRoute(
     @Param('capability') capability: string,
     @Body() body: { chain?: string[]; failoverEnabled?: boolean },

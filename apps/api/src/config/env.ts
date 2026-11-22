@@ -107,6 +107,24 @@ const envSchema = z.object({
   /** 素材最低分辨率（宽高都要满足） */
   MATERIAL_MIN_RESOLUTION: z.coerce.number().int().default(480),
 
+  // —— 管理端鉴权 ——
+  /**
+   * 初始超管账号。仅用于「库里还没有任何超管」时创建，
+   * 创建后以页面配置为准，改这两个变量不会重置密码。
+   * 生产环境缺失会直接启动失败（避免默认弱口令）。
+   */
+  SUPER_ADMIN_USERNAME: z.string().default(''),
+  SUPER_ADMIN_PASSWORD: z.string().default(''),
+  /** 会话空闲超时（分钟） */
+  SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).default(120),
+  /** 会话绝对有效期（小时） */
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).default(12),
+  /**
+   * 仅测试用：NODE_ENV=test 时守卫默认放行，
+   * 置为 true 可强制走真实鉴权（鉴权自身的用例使用）。
+   */
+  AUTH_ENFORCE_IN_TEST: z.enum(['true', 'false']).default('false'),
+
   // —— CORS ——
   CORS_ORIGINS: z
     .string()

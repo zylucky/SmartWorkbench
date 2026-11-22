@@ -486,9 +486,12 @@ function barWidth(b: CostBucket): string {
                 <span class="inst-priority">P{{ c.priority }}</span>
               </el-radio-button>
             </el-radio-group>
-            <el-button size="small" @click="newConfig">新建实例</el-button>
+            <el-button v-perm="'settings:write'" size="small" @click="newConfig"
+              >新建实例</el-button
+            >
             <el-button
               v-if="activeConfigId"
+              v-perm="'settings:write'"
               size="small"
               type="danger"
               plain
@@ -599,10 +602,18 @@ function barWidth(b: CostBucket): string {
             </el-form-item>
 
             <div class="actions">
-              <el-button type="primary" :loading="store.saving" @click="onSave">
+              <el-button
+                v-perm="'settings:write'"
+                type="primary"
+                :loading="store.saving"
+                @click="onSave"
+              >
                 保存配置
               </el-button>
-              <el-button :loading="testing" @click="onTest"
+              <el-button
+                v-perm="'settings:write'"
+                :loading="testing"
+                @click="onTest"
                 >连通性测试</el-button
               >
               <el-alert
@@ -696,7 +707,12 @@ function barWidth(b: CostBucket): string {
 
       <template #footer>
         <el-button @click="routeDrawer = false">取消</el-button>
-        <el-button type="primary" :loading="routeSaving" @click="saveRoute">
+        <el-button
+          v-perm="'settings:write'"
+          type="primary"
+          :loading="routeSaving"
+          @click="saveRoute"
+        >
           保存
         </el-button>
       </template>

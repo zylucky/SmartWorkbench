@@ -11,8 +11,10 @@ import {
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { HotspotService } from './hotspot.service';
 import { tracksByGroup } from './tracks';
+import { RequirePermission } from '../auth/auth.decorators';
 
 @Controller('api/v1/hotspot')
+@RequirePermission('hotspot:view')
 export class HotspotController {
   constructor(private readonly hotspot: HotspotService) {}
 
@@ -64,6 +66,7 @@ export class HotspotController {
    * 没带时才走上游拉取。
    */
   @Post('extract-copy')
+  @RequirePermission('hotspot:analyze')
   async extractCopy(
     @Body(new ZodValidationPipe(extractRequestSchema)) body: ExtractRequest,
   ): Promise<unknown> {

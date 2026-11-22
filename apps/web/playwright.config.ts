@@ -86,13 +86,27 @@ export default defineConfig({
   },
 
   projects: [
+    /**
+     * 登录一次，把 Cookie 存成 storageState 给后续用例复用。
+     * 管理端所有页面都要登录，每个用例重登会拖慢一倍以上。
+     */
+    {
+      name: 'setup',
+      testMatch: /auth\.setup\.ts/,
+      use: {
+        ...devices['Desktop Chrome'],
+        channel: resolveBrowserChannel(),
+      },
+    },
     {
       name: 'chromium',
+      dependencies: ['setup'],
       use: {
         ...devices['Desktop Chrome'],
         // 优先用系统已安装的 Chrome/Edge，避免 CI 里还要下 200MB 浏览器。
         // 没装系统浏览器时回落到 Playwright 自带的 Chromium。
         channel: resolveBrowserChannel(),
+        storageState: join(tmpdir(), 'shuzi-playwright', 'state.json'),
       },
     },
   ],

@@ -82,6 +82,44 @@ pnpm dev        # 同时起 api :3000 + web :5173
 > 系统会自动创建配置并建立能力路由链。也可以在「服务配置」页手动配置（推荐，改完立即生效）。
 > **不配任何 Key 也能用**，降级策略见上。
 
+#### 登录与账号
+
+管理端**没有注册入口**，账号只能由超级管理员创建。首次启动时会按 `.env` 里的
+`SUPER_ADMIN_USERNAME` / `SUPER_ADMIN_PASSWORD` 创建一个超管（已有超管则跳过，不会重置密码）：
+
+```bash
+SUPER_ADMIN_USERNAME=admin
+SUPER_ADMIN_PASSWORD=改成至少 12 位的强密码
+```
+
+启动后访问 <http://localhost:5173> 会先跳到登录页。三个内置角色：
+
+| 角色                     | 能做什么                                       |
+| ------------------------ | ---------------------------------------------- |
+| `super_admin` 超级管理员 | 全部权限，不可删除、权限不可修改               |
+| `operator` 运营          | 热点、生成、成片；可看服务配置但**不能改密钥** |
+| `viewer` 只读            | 只能浏览热点、成片与配置，不能发起任何写操作   |
+
+- 新建账号与重置密码后，本人首次登录会被强制改密；
+- 禁用、删除、重置密码都会立即吊销该账号的全部会话；
+- 「系统管理 → 角色权限」勾选菜单即授权，保存后**无需重新登录**即刻生效；
+- 「系统管理 → 操作日志」记录登录、账号、角色与配置变更，日志只读不可删。
+
+> 本地开发若不想在 `.env` 里写密码，也可以留空：开发环境会随机生成一个临时密码并打印在启动日志里，
+> 首次登录强制改密。生产环境缺失这两项会直接启动失败。
+
+##### 权限码
+
+| 模块       | 权限码                                       |
+| ---------- | -------------------------------------------- |
+| 热点追踪   | `hotspot:view`、`hotspot:analyze`            |
+| 一站式生成 | `generation:run`                             |
+| 成片       | `compose:view`、`compose:run`                |
+| 服务配置   | `settings:view`、`settings:write`            |
+| 系统管理   | `system:user`、`system:role`、`system:audit` |
+
+后端用全局守卫**默认拒绝**所有接口（除 `/health` 与登录），前端隐藏按钮只是体验优化。
+
 ---
 
 ### 生产部署
@@ -94,7 +132,7 @@ pnpm dev        # 同时起 api :3000 + web :5173
 cd /opt/shuzi/smart-workbench
 cp deploy/.env.production.example .env.production
 chmod 600 .env.production
-# 填好 PROVIDER_MASTER_KEY / POSTGRES_PASSWORD / REDIS_PASSWORD
+# 填好 PROVIDER_MASTER_KEY / POSTGRES_PASSWORD / REDIS_PASSWORD / SUPER_ADMIN_USERNAME / SUPER_ADMIN_PASSWORD
 
 ./scripts/deploy.sh init        # 构建镜像 → 启动 → 迁移数据库 → 写种子
 ```
@@ -108,6 +146,8 @@ chmod 600 .env.production
 >   不做「看起来能用、实际数据不对」的降级
 > - 数据库与 Redis **不对公网暴露端口**
 > - `PROVIDER_MASTER_KEY` 必须是新生成的随机值
+> - `SUPER_ADMIN_USERNAME` / `SUPER_ADMIN_PASSWORD` 必填，否则**拒绝启动**（避免默认弱口令）
+> - 上线后立刻登录改初始密码，并给团队成员分配最小权限角色
 > - 成片产物建议落对象存储（阿里 OSS / 腾讯 COS）而不是本机磁盘
 
 #### 镜像体积与「依赖在线下载」

@@ -190,3 +190,132 @@ model Topic {
   @@index([createdAt])
   @@map("topics")
 }
+
+/* ────────────────────────── 管理端鉴权 ────────────────────────── */
+
+/// 管理端账号。没有注册入口，只能由超管创建。
+model User {
+  id                 String    @id @default(uuid())
+  username           String    @unique
+  /// scrypt 派生串：scrypt$N$r$p$salt$hash
+  passwordHash       String
+  displayName        String
+  /// active / disabled
+  status             String    @default("active")
+  /// 新建账号与重置密码后置 true，登录后强制改密
+  mustChangePassword Boolean   @default(true)
+  /// 连续失败次数，登录成功后清零
+  failedAttempts     Int       @default(0)
+  /// 锁定截止时间（连续失败 5 次锁 15 分钟）
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  lastLoginIp        String?
+  createdBy          String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  roles    UserRole[]
+  sessions Session[]
+
+  @@map("users")
+}
+
+/// 角色。code 为稳定标识，权限变更不影响引用。
+model Role {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String   @default("")
+  /// 内置角色（super_admin 等）禁止删除与改 code
+  isBuiltin   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users UserRole[]
+  menus RoleMenu[]
+
+  @@map("roles")
+}
+
+/// 菜单 / 权限项。type=menu 是页面入口，type=action 是按钮与接口权限。
+model Menu {
+  id        String   @id @default(uuid())
+  parentId  String?
+  /// 同时作为权限码，如 hotspot:view
+  code      String   @unique
+  name      String
+  path      String   @default("")
+  icon      String   @default("")
+  sort      Int      @default(0)
+  /// menu / action
+  type      String   @default("menu")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  roles RoleMenu[]
+
+  @@index([parentId])
+  @@map("menus")
+}
+
+model UserRole {
+  userId String
+  roleId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model RoleMenu {
+  roleId String
+  menuId String
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  menu Menu @relation(fields: [menuId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, menuId])
+  @@index([menuId])
+  @@map("role_menus")
+}
+
+/// 服务端会话。只存 token 的 SHA-256，明文只在 Cookie 里。
+model Session {
+  id         String    @id @default(uuid())
+  userId     String
+  tokenHash  String    @unique
+  ip         String    @default("")
+  userAgent  String    @default("")
+  lastSeenAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+/// 操作审计。登录、账号、角色权限、服务商配置变更都要留痕。
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actorName  String   @default("")
+  /// login / logout / login.failed / user.create / role.update ...
+  action     String
+  targetType String   @default("")
+  targetId   String   @default("")
+  ip         String   @default("")
+  userAgent  String   @default("")
+  detail     Json?
+  createdAt  DateTime @default(now())
+
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
