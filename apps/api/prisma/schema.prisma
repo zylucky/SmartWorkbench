@@ -159,3 +159,34 @@ model ProviderCallLog {
   @@index([createdAt])
   @@map("provider_call_logs")
 }
+
+/// 选题池：从热点收藏的、或手动录入的待做选题
+///
+/// 为什么单独一张表而不是在 contents 上加字段：
+/// contents 是**上游作品的缓存**（会被刷新、覆盖），
+/// 选题是**用户自己的产出**（带状态流转、改写文案，不能丢）。
+/// 混在一起会导致「刷新热点把用户收藏冲掉」这类事故。
+model Topic {
+  id          String   @id @default(uuid())
+  userId      String
+  title       String
+  /// 来源：hotspot（热点收藏）/ manual（手动录入）/ generation（生成结果）
+  source      String   @default("hotspot")
+  /// 来源作品标题（溯源用）
+  sourceTitle String?
+  sourceUrl   String?
+  platform    String?
+  track       String?
+  /// 改写后的口播文案
+  script      String?
+  /// 标签，便于筛选
+  tags        String[] @default([])
+  /// draft（草稿）/ ready（待做）/ used（已用）/ archived（归档）
+  status      String   @default("draft")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([createdAt])
+  @@map("topics")
+}

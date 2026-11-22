@@ -149,4 +149,26 @@ describe('SecretStore —— 免密钥配置', () => {
   it('掩码保留前 4 后 4 位', () => {
     expect(SecretStore.mask('ak_test_0123456789abcdef')).toBe('ak_t****cdef');
   });
+
+  it('主密钥不匹配时给出可操作的提示，而不是裸露的 crypto 错误', () => {
+    // 模拟「轮换过 PROVIDER_MASTER_KEY 但没重新配密钥」——
+    // 真实场景下 Node 会抛 "Unsupported state or unable to authenticate data"，
+    // 用户看到这句话完全不知道该怎么办。
+    const otherStore = SecretStore.withKey(
+      Buffer.from('another-test-key-32-bytes-000000').toString('base64'),
+    );
+    const encrypted = otherStore.encrypt({ apiKey: 'ak_test_123456' });
+
+    expect(() => store.decrypt(encrypted)).toThrow(/凭据解密失败/);
+    expect(() => store.decrypt(encrypted)).toThrow(/PROVIDER_MASTER_KEY/);
+  });
+
+  it('withKey 与 ConfigService 构造出的实例行为一致', () => {
+    const a = SecretStore.withKey(
+      'ZGV2LW9ubHktb25seS1rZXktMzItYnl0ZXMtMDAwMDA=',
+    );
+    const encrypted = store.encrypt({ token: 'abc' });
+    // 同一把密钥的两个实例可以互相解密
+    expect(a.decrypt(encrypted)).toEqual({ token: 'abc' });
+  });
 });

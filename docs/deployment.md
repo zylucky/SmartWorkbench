@@ -565,6 +565,43 @@ sudo certbot renew --dry-run
 > `status: "ok"`（数据库与 Redis 都是 `required: true`）、
 > Nginx 首页 200 且 `/api/` 反代正常。
 
+### 9.0 主密钥轮换
+
+`PROVIDER_MASTER_KEY` 是**所有服务商凭据的加密根**。它一旦泄露
+（误提交到仓库、在聊天里贴过、离职同事手里有），数据库里所有 API Key 都等于明文。
+
+轮换步骤（脚本已内建安全设计）：
+
+```bash
+cd /opt/shuzi/smart-workbench
+
+# 1. 生成新密钥
+NEW=$(docker compose -f deploy/docker-compose.prod.yml exec -T api \
+  node -e "console.log(require('crypto').randomBytes(32).toString('base64'))" | tr -d '\r')
+
+# 2. 先干跑：只验证「所有密文都能用旧密钥解开」，不改数据库
+docker compose -f deploy/docker-compose.prod.yml exec -T api \
+  node apps/api/dist/scripts/rotate-key.js \
+  --old-key "$OLD_KEY" --new-key "$NEW" --dry-run
+
+# 3. 确认无误后真跑
+docker compose -f deploy/docker-compose.prod.yml exec -T api \
+  node apps/api/dist/scripts/rotate-key.js \
+  --old-key "$OLD_KEY" --new-key "$NEW"
+
+# 4. 把新密钥写进 .env.production，重启
+sed -i "s|^PROVIDER_MASTER_KEY=.*|PROVIDER_MASTER_KEY=$NEW|" .env.production
+./scripts/deploy.sh update
+```
+
+**脚本的安全设计**：先全量解密到内存，**任何一条失败就整体中止、不写库**；
+全部成功后再在一个事务里统一更新，最后自检一遍。
+避免出现「一半新密钥一半旧密钥」的状态 —— 那时无论用哪把都有一半配置解不开。
+
+轮换后如果忘记改 `.env`，界面上的表现是：配置列表的掩码变空、
+连通性测试报「凭据解密失败：主密钥与密文不匹配」。
+这时改回 `.env` 即可（数据库里的密文没坏，只是密钥不对）。
+
 ### 9.1 备份
 
 ```bash

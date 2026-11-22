@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { ElMessage } from 'element-plus';
 import { useHotspotStore } from '@/stores/hotspot';
 import { toastError } from '@/api/client';
 import { formatCount } from '@/utils/format';
 import WorkCard from '@/components/work/WorkCard.vue';
 import ExtractDialog from '@/components/work/ExtractDialog.vue';
+import {
+  createTopic,
+  deleteTopic,
+  fetchTopics,
+  updateTopic,
+  type Topic,
+  type TopicStatus,
+} from '@/api/topics';
+import { TOPIC_STATUS_META, TOPIC_STATUSES } from '@shuzi/contracts';
 import type { Work } from '@shuzi/contracts';
 
 /**
@@ -18,6 +28,26 @@ const store = useHotspotStore();
 
 const dialogVisible = ref(false);
 const dialogWork = ref<Work | null>(null);
+
+/* ────────────────────── 选题池 ────────────────────── */
+
+const topicsVisible = ref(false);
+const topics = ref<Topic[]>([]);
+const topicsLoading = ref(false);
+const topicsTotal = ref(0);
+const topicsPage = ref(1);
+const topicsStatus = ref<string>('all');
+const topicsKeyword = ref('');
+const collecting = ref(false);
+
+/** 状态筛选选项：全部 + 四个状态 */
+const topicFilters = computed(() => [
+  { value: 'all', label: '全部' },
+  ...TOPIC_STATUSES.map((s) => ({
+    value: s,
+    label: TOPIC_STATUS_META[s].label,
+  })),
+]);
 
 const sortOptions = [
   { label: '综合', value: 'comprehensive' },
@@ -38,6 +68,84 @@ onMounted(async () => {
 function openExtract(work: Work): void {
   dialogWork.value = work;
   dialogVisible.value = true;
+}
+
+/* ────────────────────── 选题池操作 ────────────────────── */
+
+/**
+ * 收藏一条作品到选题池。
+ *
+ * 带上溯源信息（来源标题 / 链接 / 平台 / 赛道）——
+ * 选题池的价值一半在「这条选题从哪来的」，后期复盘要靠它。
+ */
+async function onCollect(work: Work): Promise<void> {
+  collecting.value = true;
+  try {
+    await createTopic({
+      title: work.title,
+      source: 'hotspot',
+      sourceTitle: work.title,
+      sourceUrl: work.workUrl,
+      platform: work.platform,
+      track: work.track,
+      tags: work.topics ?? [],
+      status: 'draft',
+    });
+    ElMessage.success('已收藏到选题池');
+    // 抽屉开着就顺手刷新，避免用户切过去看不到刚收藏的
+    if (topicsVisible.value) await loadTopics();
+  } catch (e) {
+    toastError(e);
+  } finally {
+    collecting.value = false;
+  }
+}
+
+async function loadTopics(): Promise<void> {
+  topicsLoading.value = true;
+  try {
+    const res = await fetchTopics({
+      status: topicsStatus.value,
+      keyword: topicsKeyword.value,
+      page: topicsPage.value,
+      pageSize: 20,
+    });
+    topics.value = res.items;
+    topicsTotal.value = res.pagination.total;
+  } catch (e) {
+    toastError(e);
+    topics.value = [];
+    topicsTotal.value = 0;
+  } finally {
+    topicsLoading.value = false;
+  }
+}
+
+async function onOpenTopics(): Promise<void> {
+  topicsVisible.value = true;
+  await loadTopics();
+}
+
+/** 状态流转。用乐观更新：先改本地再请求，失败了回滚 */
+async function onTopicStatus(topic: Topic, status: TopicStatus): Promise<void> {
+  const prev = topic.status;
+  topic.status = status;
+  try {
+    await updateTopic(topic.id, { status });
+  } catch (e) {
+    topic.status = prev;
+    toastError(e);
+  }
+}
+
+async function onDeleteTopic(topic: Topic): Promise<void> {
+  try {
+    await deleteTopic(topic.id);
+    ElMessage.success('已删除');
+    await loadTopics();
+  } catch (e) {
+    toastError(e);
+  }
 }
 </script>
 
@@ -88,6 +196,7 @@ function openExtract(work: Work): void {
           </el-radio-button>
         </el-radio-group>
         <span class="total">共 {{ formatCount(store.worksTotal) }} 条</span>
+        <el-button size="small" plain @click="onOpenTopics"> 选题池 </el-button>
       </div>
 
       <div v-loading="store.worksLoading" class="works-body">
@@ -104,6 +213,7 @@ function openExtract(work: Work): void {
             :key="w.id"
             :work="w"
             @extract="openExtract(w)"
+            @collect="onCollect(w)"
           />
         </div>
       </div>
@@ -186,6 +296,115 @@ function openExtract(work: Work): void {
       :work="dialogWork"
       @use-copy="() => {}"
     />
+
+    <!-- 选题池抽屉 -->
+    <el-drawer v-model="topicsVisible" title="选题池" size="480px">
+      <div class="topics-toolbar">
+        <el-select
+          v-model="topicsStatus"
+          size="small"
+          style="width: 96px"
+          @change="
+            () => {
+              topicsPage = 1;
+              loadTopics();
+            }
+          "
+        >
+          <el-option
+            v-for="f in topicFilters"
+            :key="f.value"
+            :label="f.label"
+            :value="f.value"
+          />
+        </el-select>
+        <el-input
+          v-model="topicsKeyword"
+          size="small"
+          placeholder="搜索标题或文案"
+          clearable
+          style="flex: 1"
+          @keyup.enter="
+            () => {
+              topicsPage = 1;
+              loadTopics();
+            }
+          "
+          @clear="
+            () => {
+              topicsPage = 1;
+              loadTopics();
+            }
+          "
+        />
+      </div>
+
+      <div v-loading="topicsLoading" class="topics-body">
+        <el-empty
+          v-if="!topicsLoading && topics.length === 0"
+          description="还没有选题。到作品卡片上点「收藏」试试。"
+          :image-size="70"
+        />
+
+        <div v-for="t in topics" :key="t.id" class="topic-item">
+          <div class="topic-head">
+            <el-tag
+              :type="TOPIC_STATUS_META[t.status].tagType"
+              size="small"
+              effect="plain"
+            >
+              {{ TOPIC_STATUS_META[t.status].label }}
+            </el-tag>
+            <span class="topic-title" :title="t.title">{{ t.title }}</span>
+          </div>
+
+          <div class="topic-meta">
+            <span v-if="t.platform">{{ t.platform }}</span>
+            <span v-if="t.track">{{ t.track }}</span>
+            <span v-if="t.tags.length">{{ t.tags.join(' · ') }}</span>
+          </div>
+
+          <div v-if="t.script" class="topic-script">{{ t.script }}</div>
+
+          <div class="topic-actions">
+            <el-button
+              v-for="s in TOPIC_STATUSES.filter((x) => x !== t.status)"
+              :key="s"
+              size="small"
+              text
+              @click="onTopicStatus(t, s)"
+            >
+              标为{{ TOPIC_STATUS_META[s].label }}
+            </el-button>
+            <el-button
+              size="small"
+              text
+              type="danger"
+              @click="onDeleteTopic(t)"
+            >
+              删除
+            </el-button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="topicsTotal > 20" class="topics-pager">
+        <el-pagination
+          layout="prev, pager, next"
+          :current-page="topicsPage"
+          :page-size="20"
+          :total="topicsTotal"
+          small
+          background
+          @current-change="
+            (p: number) => {
+              topicsPage = p;
+              loadTopics();
+            }
+          "
+        />
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -372,5 +591,78 @@ function openExtract(work: Work): void {
   gap: 10px;
   font-size: 11px;
   color: #646a73;
+}
+
+/* ────────────────────── 选题池抽屉 ────────────────────── */
+
+.topics-toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.topics-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 120px;
+}
+
+.topic-item {
+  padding: 10px 12px;
+  border: 1px solid #eef0f3;
+  border-radius: 6px;
+  background: #fafbfc;
+}
+
+.topic-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topic-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2329;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topic-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #8f959e;
+}
+
+.topic-script {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #646a73;
+  /* 文案可能很长，限制三行 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.topic-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.topics-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
 }
 </style>

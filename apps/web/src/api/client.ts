@@ -135,6 +135,16 @@ export async function put<T>(
   return res.data;
 }
 
+/** 局部更新（选题池的状态流转用它，不必传全量字段） */
+export async function patch<T>(
+  url: string,
+  data?: unknown,
+  config?: AxiosRequestConfig,
+): Promise<T> {
+  const res = await instance.patch<T>(url, data, config);
+  return res.data;
+}
+
 export async function del<T>(
   url: string,
   config?: AxiosRequestConfig,

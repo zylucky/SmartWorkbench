@@ -15,6 +15,8 @@ const props = defineProps<{
 
 defineEmits<{
   (e: 'extract', work: Work): void;
+  /** 收藏到选题池 */
+  (e: 'collect', work: Work): void;
 }>();
 
 /**
@@ -87,6 +89,9 @@ function openWork(): void {
         <span class="author">{{ work.author }}</span>
         <div class="actions">
           <el-button size="small" text @click="openWork">打开作品</el-button>
+          <el-button size="small" plain @click="$emit('collect', work)">
+            收藏
+          </el-button>
           <el-button
             size="small"
             type="primary"

@@ -457,6 +457,66 @@ export const estimateResultSchema = z.object({
 });
 export type EstimateResult = z.infer<typeof estimateResultSchema>;
 
+/* ────────────────────── 选题池（A7） ────────────────────── */
+
+export const TOPIC_STATUSES = ['draft', 'ready', 'used', 'archived'] as const;
+export const topicStatusSchema = z.enum(TOPIC_STATUSES);
+export type TopicStatus = z.infer<typeof topicStatusSchema>;
+
+/** 状态的中文名与配色，前端列表与筛选共用 */
+export const TOPIC_STATUS_META: Record<
+  TopicStatus,
+  { label: string; tagType: 'info' | 'warning' | 'success' | 'danger' }
+> = {
+  draft: { label: '草稿', tagType: 'info' },
+  ready: { label: '待做', tagType: 'warning' },
+  used: { label: '已用', tagType: 'success' },
+  archived: { label: '归档', tagType: 'info' },
+};
+
+/** 选题来源 */
+export const TOPIC_SOURCES = ['hotspot', 'manual', 'generation'] as const;
+export const topicSourceSchema = z.enum(TOPIC_SOURCES);
+export type TopicSource = z.infer<typeof topicSourceSchema>;
+
+export const TOPIC_SOURCE_LABEL: Record<TopicSource, string> = {
+  hotspot: '热点收藏',
+  manual: '手动录入',
+  generation: '生成结果',
+};
+
+export const topicSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  source: topicSourceSchema,
+  sourceTitle: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  platform: z.string().optional(),
+  track: z.string().optional(),
+  script: z.string().optional(),
+  tags: z.array(z.string()),
+  status: topicStatusSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type Topic = z.infer<typeof topicSchema>;
+
+export const createTopicRequestSchema = z.object({
+  title: z.string().min(1).max(200),
+  source: topicSourceSchema.default('manual'),
+  sourceTitle: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  platform: z.string().optional(),
+  track: z.string().optional(),
+  script: z.string().optional(),
+  tags: z.array(z.string()).default([]),
+  status: topicStatusSchema.default('draft'),
+});
+export type CreateTopicRequest = z.infer<typeof createTopicRequestSchema>;
+
+export const updateTopicRequestSchema = createTopicRequestSchema.partial();
+export type UpdateTopicRequest = z.infer<typeof updateTopicRequestSchema>;
+
 /* ────────────────────── 分发（C4） ────────────────────── */
 
 /**

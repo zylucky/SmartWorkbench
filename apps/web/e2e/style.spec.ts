@@ -546,3 +546,66 @@ test.describe('分发弹窗', () => {
     expect(overflow).toBe('');
   });
 });
+
+/**
+ * 选题池（PRD 的 A7）。
+ *
+ * 独立抽屉而不是新页面 —— 主导航保持 4 个 Tab（PRD 3.1），
+ * 选题池是热点页的附属视图，切过去不该丢掉当前的赛道/筛选状态。
+ */
+test.describe('选题池', () => {
+  test('抽屉可打开且筛选控件齐全', async ({ page }) => {
+    await page.goto('/hotspot', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.col-works', { timeout: 15_000 });
+
+    await page.locator('.col-toolbar button', { hasText: '选题池' }).click();
+    await expect(page.locator('.el-drawer')).toBeVisible({ timeout: 8000 });
+
+    // 顶部要有状态筛选 + 搜索
+    await expect(page.locator('.topics-toolbar .el-select')).toBeVisible();
+    // 注意用 .el-input__inner 而不是 input —— el-select 内部也有一个 input，
+    // 宽选择器会命中两个元素触发 strict mode 报错
+    await expect(
+      page.locator('.topics-toolbar .el-input__inner'),
+    ).toBeVisible();
+
+    // 抽屉内不能横向溢出
+    const overflow = await page.evaluate(() => {
+      const el = document.querySelector('.el-drawer__body');
+      if (!el) return 'no drawer body';
+      return el.scrollWidth > el.clientWidth + 2
+        ? `抽屉横向溢出 ${el.scrollWidth} > ${el.clientWidth}`
+        : '';
+    });
+    expect(overflow).toBe('');
+  });
+
+  test('有选题时每条都带状态标签与操作', async ({ page }) => {
+    await page.goto('/hotspot', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.col-works', { timeout: 15_000 });
+    await page.locator('.col-toolbar button', { hasText: '选题池' }).click();
+    await page.waitForTimeout(1500);
+
+    const items = page.locator('.topic-item');
+    const count = await items.count();
+    if (count === 0) {
+      // 空库时验证空态提示，不假装通过
+      await expect(page.locator('.el-drawer .el-empty')).toBeVisible();
+      return;
+    }
+
+    const first = items.first();
+    await expect(first.locator('.el-tag')).toBeVisible();
+    await expect(first.locator('.topic-title')).toBeVisible();
+
+    // 操作按钮必须排除「当前状态」—— 否则会出现「已用 → 标为已用」这种无意义项
+    const currentStatus = (
+      await first.locator('.el-tag').textContent()
+    )?.trim();
+    const actions = await first
+      .locator('.topic-actions button')
+      .allTextContents();
+    const selfLabel = actions.find((a) => a.trim() === `标为${currentStatus}`);
+    expect(selfLabel).toBeUndefined();
+  });
+});

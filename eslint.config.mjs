@@ -145,6 +145,8 @@ export default tseslint.config(
     files: [
       'apps/api/prisma/**/*.ts',
       'apps/api/src/common/interceptors/trace.interceptor.ts',
+      // 运维脚本：输出是给终端里的人看的，不是业务日志
+      'apps/api/src/scripts/**/*.ts',
       // 工程脚本：配置提示、打点输出就是要给人看的
       'scripts/**/*.mjs',
     ],
