@@ -40,6 +40,52 @@ pnpm dev
 > （百度热搜 / B 站热门，界面上标注「降级」标签），成片会自动生成 6 段示例素材，
 > 混剪管线照样跑得通。
 
+## 代码仓库
+
+- 远端：<https://gitee.com/zylucky/smart-workbench.git>
+- 主分支：`main`
+- 分支约定：`feature/**` 新功能 · `fix/**` 缺陷修复
+
+### 提交前必过
+
+```bash
+pnpm lint          # ESLint
+pnpm format:check  # Prettier
+pnpm typecheck     # 类型检查
+pnpm test          # 单元 + 集成
+pnpm test:e2e      # E2E + 样式回归
+```
+
+`husky` 的 `pre-commit` 钩子已接入 `lint-staged`，只对本次改动的文件跑
+ESLint + Prettier —— 不会因为改一个文档就全量重扫。
+
+### 换行符
+
+仓库带 `.gitattributes`，**库里统一存 LF**（`.bat` / `.cmd` / `.ps1` 除外）。
+这样 Windows 与 Linux 同事互相拉代码不会因为 CRLF/LF 差异产生整文件 diff。
+
+### CI 说明
+
+`.github/workflows/ci.yml` 是 **GitHub Actions** 格式，在 Gitee 上不会自动执行。
+
+| 环境   | 状态        | 做法                                                       |
+| ------ | ----------- | ---------------------------------------------------------- |
+| GitHub | ✅ 可直接跑 | 把本仓库镜像到 GitHub，Actions 会自动触发                  |
+| Gitee  | ⚠️ 需改造   | 改用 Gitee Go 的流水线，或在 Gitee 上手动执行上面 5 条命令 |
+
+Gitee Go 的流水线配置与 GitHub Actions YAML 不同，需要单独写一份
+`.workflow`（Gitee Go 的配置目录），不能直接复用。
+
+### 密钥管理
+
+| 文件           | 是否入库        | 说明                                   |
+| -------------- | --------------- | -------------------------------------- |
+| `.env`         | ❌ 已 gitignore | 你的真实配置，含所有 Key，**绝不提交** |
+| `.env.example` | ✅ 入库         | 只有字段名与示例值，无真实密钥         |
+
+团队成员 clone 后执行 `cp .env.example .env`，再按需填自己的 Key。
+也可以完全不填 —— 平台在零配置下仍可用（热榜走免 Key 降级源、成片自动生成示例素材）。
+
 ## 文档
 
 | 文档                              | 内容                                                                      |
