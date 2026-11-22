@@ -419,14 +419,14 @@ function isSelf(row: UserView): boolean {
 
 .title {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   color: #1f2329;
 }
 
 .sub {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
 }
 
@@ -447,12 +447,12 @@ function isSelf(row: UserView): boolean {
 }
 
 .cell-main {
-  font-size: 13px;
+  font-size: 15px;
   color: #1f2329;
 }
 
 .cell-sub {
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
   margin-top: 2px;
 }
@@ -479,7 +479,7 @@ function isSelf(row: UserView): boolean {
 
 .hint,
 .dialog-tip {
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
   line-height: 1.7;
 }

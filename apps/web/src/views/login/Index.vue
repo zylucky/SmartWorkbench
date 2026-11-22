@@ -180,8 +180,8 @@ async function submit(): Promise<void> {
   display: grid;
   grid-template-columns: 1.1fr 1fr;
   width: 100%;
-  max-width: 880px;
-  min-height: 460px;
+  max-width: 920px;
+  min-height: 520px;
   background: #fff;
   border-radius: 16px;
   border: 1px solid #e5e6eb;
@@ -189,7 +189,7 @@ async function submit(): Promise<void> {
 }
 
 .brand {
-  padding: 44px 40px;
+  padding: 48px 44px;
   background: linear-gradient(160deg, #eef3ff 0%, #f7f9ff 100%);
   display: flex;
   flex-direction: column;
@@ -202,20 +202,20 @@ async function submit(): Promise<void> {
 }
 
 .brand-cn {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: #1f2329;
 }
 
 .brand-en {
-  font-size: 9px;
+  font-size: 10px;
   color: #8f959e;
   letter-spacing: 1.4px;
 }
 
 .brand-title {
-  margin: 48px 0 12px;
-  font-size: 24px;
+  margin: 52px 0 14px;
+  font-size: 28px;
   line-height: 1.4;
   font-weight: 600;
   color: #1f2329;
@@ -223,7 +223,7 @@ async function submit(): Promise<void> {
 
 .brand-desc {
   margin: 0;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.7;
   color: #646a73;
 }
@@ -241,7 +241,7 @@ async function submit(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 14px;
   color: #646a73;
 }
 
@@ -254,7 +254,7 @@ async function submit(): Promise<void> {
 }
 
 .panel {
-  padding: 56px 44px;
+  padding: 56px 48px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -262,25 +262,25 @@ async function submit(): Promise<void> {
 
 .panel-title {
   margin: 0;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 600;
   color: #1f2329;
 }
 
 .panel-sub {
-  margin: 6px 0 26px;
-  font-size: 12px;
+  margin: 8px 0 30px;
+  font-size: 14px;
   color: #8f959e;
 }
 
 .login-form :deep(.el-form-item__label) {
-  font-size: 12px;
+  font-size: 14px;
   color: #646a73;
 }
 
 .login-error {
   margin: -4px 0 12px;
-  font-size: 12px;
+  font-size: 14px;
   color: #d54941;
 }
 
@@ -291,7 +291,7 @@ async function submit(): Promise<void> {
 
 .panel-foot {
   margin: 18px 0 0;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.7;
   color: #8f959e;
 }

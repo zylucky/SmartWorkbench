@@ -221,14 +221,14 @@ async function onRun(): Promise<void> {
 }
 
 .pipe-name {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   color: #1f2329;
 }
 
 .pipe-desc {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 14px;
   color: #646a73;
   line-height: 1.5;
   min-height: 36px;
@@ -236,7 +236,7 @@ async function onRun(): Promise<void> {
 
 .pipe-cost {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: 14px;
   color: #f7ba1e;
   font-weight: 500;
 }
@@ -257,7 +257,7 @@ async function onRun(): Promise<void> {
 }
 
 .panel-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: #1f2329;
   margin-bottom: 12px;
@@ -265,7 +265,7 @@ async function onRun(): Promise<void> {
 
 .help {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
   line-height: 1.4;
 }
@@ -296,7 +296,7 @@ async function onRun(): Promise<void> {
   border-radius: 50%;
   background: #2b5aed;
   color: #fff;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -306,13 +306,13 @@ async function onRun(): Promise<void> {
 }
 
 .step-label {
-  font-size: 13px;
+  font-size: 15px;
   color: #1f2329;
 }
 
 .step-cap {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
 }
 
@@ -323,7 +323,7 @@ async function onRun(): Promise<void> {
   border-radius: 3px;
   background: #eaf0ff;
   color: #2b5aed;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .tag.optional {
@@ -347,7 +347,7 @@ async function onRun(): Promise<void> {
 }
 
 .c-label {
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
 }
 
@@ -374,7 +374,7 @@ async function onRun(): Promise<void> {
   padding: 6px 10px;
   border-radius: 4px;
   background: #f7f8fa;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .result-step.success {

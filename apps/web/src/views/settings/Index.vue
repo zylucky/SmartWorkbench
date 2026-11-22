@@ -54,6 +54,13 @@ const testResult = ref<{ ok: boolean; detail?: string } | null>(null);
  */
 const activeConfigId = ref('');
 
+/**
+ * 当前实例已保存的密钥掩码（后端只回掩码，永不回明文）。
+ * 用来做「回显」：输入框保持留空语义（留空=不改），
+ * 但界面要能看出「这里已经有一把有效密钥」。
+ */
+const secretMask = ref<Record<string, string>>({});
+
 const activeDescriptor = computed<ProviderDescriptor | undefined>(() =>
   store.catalog.find((c) => c.id === activeProviderId.value),
 );
@@ -122,6 +129,7 @@ function loadIntoForm(cfg?: ProviderConfigView): void {
     form.name = cfg.name;
     form.options = { ...(cfg.options ?? {}) };
     form.secrets = {};
+    secretMask.value = { ...(cfg.secretMask ?? {}) };
     form.enabledCapabilities = [...cfg.enabledCapabilities];
     form.priority = cfg.priority;
     form.enabled = cfg.enabled;
@@ -132,6 +140,7 @@ function loadIntoForm(cfg?: ProviderConfigView): void {
   form.name = '';
   form.options = {};
   form.secrets = {};
+  secretMask.value = {};
   form.enabledCapabilities = [...d.capabilities];
   form.priority = 100;
   form.enabled = true;
@@ -198,10 +207,24 @@ async function onSave(): Promise<void> {
       enabled: form.enabled,
     });
     activeConfigId.value = id;
+
+    // 同步掩码并清空输入框：避免刚保存的明文留在界面上，
+    // 同时立刻看到「已保存」的回显
+    const saved = store.configs.find((c) => c.id === id);
+    if (saved) secretMask.value = { ...(saved.secretMask ?? {}) };
+    for (const k of Object.keys(form.secrets)) form.secrets[k] = '';
+
     ElMessage.success('配置已保存');
   } catch (e) {
     toastError(e);
   }
+}
+
+/** 密钥输入框的占位文案：有掩码就回显「已保存 + 掩码」 */
+function secretPlaceholder(f: { key: string; placeholder?: string }): string {
+  const mask = secretMask.value[f.key];
+  if (mask) return `已保存：${mask}，留空保持不变`;
+  return f.placeholder ?? '留空表示保持原密钥不变';
 }
 
 async function onTest(): Promise<void> {
@@ -299,6 +322,8 @@ function toggleCandidate(id: string): void {
  * 展开时再请求 —— 没人看的时候不该白白查库。
  */
 const openBoards = ref<string[]>([]);
+/** 运行看板抽屉（旁路能力，不占配置页主流程） */
+const boardsDrawerVisible = ref(false);
 const boardsLoading = ref(false);
 const boardError = ref('');
 const healthBoard = ref<HealthBoard | null>(null);
@@ -409,6 +434,18 @@ function barWidth(b: CostBucket): string {
 
 <template>
   <div class="settings-page">
+    <header class="page-head">
+      <div>
+        <h1 class="title">服务配置</h1>
+        <p class="sub">密钥加密存储、接口只回掩码；保存后立即生效，无需重启</p>
+      </div>
+      <!-- 运行看板是旁路能力，收进抽屉 —— 不再通栏横在页面底部打断主流程 -->
+      <el-button class="boards-btn" @click="boardsDrawerVisible = true">
+        <el-icon class="boards-btn-icon"><Histogram /></el-icon>
+        运行看板
+      </el-button>
+    </header>
+
     <div class="layout">
       <!-- 左：Provider 目录 -->
       <aside class="catalog">
@@ -560,7 +597,7 @@ function barWidth(b: CostBucket): string {
                 v-model="form.secrets[f.key]"
                 type="password"
                 show-password
-                :placeholder="f.placeholder ?? '留空表示保持原密钥不变'"
+                :placeholder="secretPlaceholder(f)"
               />
 
               <el-input
@@ -569,6 +606,15 @@ function barWidth(b: CostBucket): string {
                 :placeholder="f.placeholder"
               />
 
+              <div
+                v-if="f.type === 'password' && secretMask[f.key]"
+                class="secret-mask"
+              >
+                <el-icon class="secret-mask-icon"
+                  ><CircleCheckFilled
+                /></el-icon>
+                当前密钥 {{ secretMask[f.key] }} 已保存，留空表示保持不变
+              </div>
               <div v-if="f.helpText" class="help">{{ f.helpText }}</div>
             </el-form-item>
 
@@ -718,151 +764,194 @@ function barWidth(b: CostBucket): string {
       </template>
     </el-drawer>
 
-    <!-- 运行看板（D6/D7/D8）。默认收起，展开时才请求数据 -->
-    <section class="panel boards-panel">
-      <div class="board-head">
-        <div class="panel-title">运行看板</div>
-        <el-button
-          size="small"
-          text
-          :loading="boardsLoading"
-          @click="refreshBoards"
-        >
-          刷新
-        </el-button>
-      </div>
+    <!-- 运行看板（D6/D7/D8）。抽屉内默认收起，展开时才请求数据 -->
+    <el-drawer
+      v-model="boardsDrawerVisible"
+      size="min(880px, 92vw)"
+      class="boards-drawer"
+    >
+      <template #header>
+        <div class="drawer-head">
+          <span class="drawer-title">运行看板</span>
+          <el-button
+            size="small"
+            text
+            :loading="boardsLoading"
+            @click="refreshBoards"
+          >
+            刷新
+          </el-button>
+        </div>
+      </template>
 
-      <el-alert
-        v-if="boardError"
-        :title="boardError"
-        type="warning"
-        :closable="false"
-        show-icon
-        class="board-error"
-      />
+      <div class="boards-panel">
+        <el-alert
+          v-if="boardError"
+          :title="boardError"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="board-error"
+        />
 
-      <el-collapse v-model="openBoards" @change="onBoardChange">
-        <el-collapse-item name="health">
-          <template #title>
-            <span class="board-title">健康看板</span>
-            <span v-if="healthBoard" class="board-hint">
-              {{ healthBoard.summary.healthy }} 正常 ·
-              {{ healthBoard.summary.degraded }} 异常 · 24h
-              {{ healthBoard.summary.calls24h }} 次调用
-            </span>
-          </template>
+        <el-collapse v-model="openBoards" @change="onBoardChange">
+          <el-collapse-item name="health">
+            <template #title>
+              <span class="board-title">健康看板</span>
+              <span v-if="healthBoard" class="board-hint">
+                {{ healthBoard.summary.healthy }} 正常 ·
+                {{ healthBoard.summary.degraded }} 异常 · 24h
+                {{ healthBoard.summary.calls24h }} 次调用
+              </span>
+            </template>
 
-          <div v-if="!healthBoard" class="board-empty">展开后加载…</div>
-          <div v-else class="health-list">
-            <div
-              v-for="c in healthBoard.configs"
-              :key="c.id"
-              class="health-item"
-              :class="{ 'is-bad': !c.ok }"
-            >
-              <div class="health-main">
-                <span class="dot" :class="c.ok ? 'ok' : 'bad'" />
-                <span class="health-name" :title="c.name">{{ c.name }}</span>
-                <el-tag size="small" effect="plain">{{
-                  c.providerLabel
-                }}</el-tag>
-                <el-tag
-                  v-if="c.consecutiveFailures > 0"
-                  size="small"
-                  type="danger"
-                  effect="plain"
-                >
-                  连续失败 {{ c.consecutiveFailures }}
-                </el-tag>
-                <el-tag
-                  v-if="!c.enabled"
-                  size="small"
-                  type="info"
-                  effect="plain"
-                >
-                  已停用
-                </el-tag>
+            <div v-if="!healthBoard" class="board-empty">展开后加载…</div>
+            <div v-else class="health-list">
+              <div
+                v-for="c in healthBoard.configs"
+                :key="c.id"
+                class="health-item"
+                :class="{ 'is-bad': !c.ok }"
+              >
+                <div class="health-main">
+                  <span class="dot" :class="c.ok ? 'ok' : 'bad'" />
+                  <span class="health-name" :title="c.name">{{ c.name }}</span>
+                  <el-tag size="small" effect="plain">{{
+                    c.providerLabel
+                  }}</el-tag>
+                  <el-tag
+                    v-if="c.consecutiveFailures > 0"
+                    size="small"
+                    type="danger"
+                    effect="plain"
+                  >
+                    连续失败 {{ c.consecutiveFailures }}
+                  </el-tag>
+                  <el-tag
+                    v-if="!c.enabled"
+                    size="small"
+                    type="info"
+                    effect="plain"
+                  >
+                    已停用
+                  </el-tag>
+                </div>
+                <div class="health-stats">
+                  <span>24h {{ c.last24h.total }} 次</span>
+                  <span
+                    >成功率
+                    {{ successRate(c.last24h.ok, c.last24h.total) }}</span
+                  >
+                  <span v-if="c.last24h.avgDurationMs"
+                    >均 {{ c.last24h.avgDurationMs }}ms</span
+                  >
+                  <span
+                    v-if="c.lastCall"
+                    :class="{ 'text-bad': !c.lastCall.ok }"
+                  >
+                    最近 {{ c.lastCall.durationMs }}ms<template
+                      v-if="!c.lastCall.ok"
+                      >· {{ c.lastCall.errorCode }}</template
+                    >
+                  </span>
+                  <span v-else class="muted">暂无调用</span>
+                </div>
               </div>
-              <div class="health-stats">
-                <span>24h {{ c.last24h.total }} 次</span>
-                <span
-                  >成功率 {{ successRate(c.last24h.ok, c.last24h.total) }}</span
-                >
-                <span v-if="c.last24h.avgDurationMs"
-                  >均 {{ c.last24h.avgDurationMs }}ms</span
-                >
-                <span v-if="c.lastCall" :class="{ 'text-bad': !c.lastCall.ok }">
-                  最近 {{ c.lastCall.durationMs }}ms<template
-                    v-if="!c.lastCall.ok"
-                    >· {{ c.lastCall.errorCode }}</template
+            </div>
+          </el-collapse-item>
+
+          <el-collapse-item name="cost">
+            <template #title>
+              <span class="board-title">成本统计</span>
+              <span v-if="costReport" class="board-hint">
+                近 {{ costReport.range.days }} 天
+                {{ formatCost(costReport.total.amount) }} ·
+                {{ costReport.total.calls }} 次调用
+              </span>
+            </template>
+
+            <div class="cost-toolbar">
+              <el-radio-group v-model="costTab" size="small">
+                <el-radio-button value="provider">按服务商</el-radio-button>
+                <el-radio-button value="capability">按能力</el-radio-button>
+                <el-radio-button value="day">按天</el-radio-button>
+              </el-radio-group>
+              <el-select
+                v-model="costDays"
+                size="small"
+                style="width: 104px"
+                @change="onCostDaysChange"
+              >
+                <el-option :value="1" label="今天" />
+                <el-option :value="7" label="近 7 天" />
+                <el-option :value="30" label="近 30 天" />
+              </el-select>
+            </div>
+
+            <el-empty
+              v-if="costBuckets.length === 0"
+              description="该区间还没有调用记录"
+              :image-size="60"
+            />
+            <div v-else class="cost-list">
+              <div v-for="b in costBuckets" :key="b.key" class="cost-item">
+                <span class="cost-label" :title="b.key">{{
+                  costLabel(b)
+                }}</span>
+                <span class="cost-bar">
+                  <span
+                    class="cost-bar-fill"
+                    :class="{ 'is-calls': !useAmountBar }"
+                    :style="{ width: barWidth(b) }"
+                  />
+                </span>
+                <span class="cost-amount">{{ formatCost(b.amount) }}</span>
+                <span class="cost-calls">
+                  {{ b.calls }} 次<template v-if="b.failed">
+                    · {{ b.failed }} 失败</template
                   >
                 </span>
-                <span v-else class="muted">暂无调用</span>
               </div>
             </div>
-          </div>
-        </el-collapse-item>
-
-        <el-collapse-item name="cost">
-          <template #title>
-            <span class="board-title">成本统计</span>
-            <span v-if="costReport" class="board-hint">
-              近 {{ costReport.range.days }} 天
-              {{ formatCost(costReport.total.amount) }} ·
-              {{ costReport.total.calls }} 次调用
-            </span>
-          </template>
-
-          <div class="cost-toolbar">
-            <el-radio-group v-model="costTab" size="small">
-              <el-radio-button value="provider">按服务商</el-radio-button>
-              <el-radio-button value="capability">按能力</el-radio-button>
-              <el-radio-button value="day">按天</el-radio-button>
-            </el-radio-group>
-            <el-select
-              v-model="costDays"
-              size="small"
-              style="width: 104px"
-              @change="onCostDaysChange"
-            >
-              <el-option :value="1" label="今天" />
-              <el-option :value="7" label="近 7 天" />
-              <el-option :value="30" label="近 30 天" />
-            </el-select>
-          </div>
-
-          <el-empty
-            v-if="costBuckets.length === 0"
-            description="该区间还没有调用记录"
-            :image-size="60"
-          />
-          <div v-else class="cost-list">
-            <div v-for="b in costBuckets" :key="b.key" class="cost-item">
-              <span class="cost-label" :title="b.key">{{ costLabel(b) }}</span>
-              <span class="cost-bar">
-                <span
-                  class="cost-bar-fill"
-                  :class="{ 'is-calls': !useAmountBar }"
-                  :style="{ width: barWidth(b) }"
-                />
-              </span>
-              <span class="cost-amount">{{ formatCost(b.amount) }}</span>
-              <span class="cost-calls">
-                {{ b.calls }} 次<template v-if="b.failed">
-                  · {{ b.failed }} 失败</template
-                >
-              </span>
-            </div>
-          </div>
-        </el-collapse-item>
-      </el-collapse>
-    </section>
+          </el-collapse-item>
+        </el-collapse>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <style scoped>
 .settings-page {
   padding: 12px;
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.page-head .title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.page-head .sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #8f959e;
+}
+
+.boards-btn {
+  flex: 0 0 auto;
+}
+
+.boards-btn-icon {
+  margin-right: 4px;
 }
 
 .layout {
@@ -881,7 +970,7 @@ function barWidth(b: CostBucket): string {
 }
 
 .panel-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: #1f2329;
   margin-bottom: 10px;
@@ -891,7 +980,7 @@ function barWidth(b: CostBucket): string {
 }
 
 .notes {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: #8f959e;
 }
@@ -915,14 +1004,14 @@ function barWidth(b: CostBucket): string {
 }
 
 .inst-priority {
-  font-size: 10px;
+  font-size: 12px;
   color: #8f959e;
   margin-left: 4px;
 }
 
 .inst-empty {
   flex: 1 0 100%;
-  font-size: 11px;
+  font-size: 12px;
   color: #8f959e;
   line-height: 1.5;
 }
@@ -949,16 +1038,22 @@ function barWidth(b: CostBucket): string {
   background: #f7f9ff;
 }
 
+/**
+ * 侧栏层级：面板标题 15/600 > 条目标题 14/500 > 副标题 12/400。
+ * 全站放大字号时这里曾一度并成 15/13，标题和副标题几乎同层级，
+ * 扫视时分不清「服务商名」和「厂商说明」，这里专门压一档。
+ */
 .c-name {
-  font-size: 13px;
+  font-size: 14px;
   color: #1f2329;
   font-weight: 500;
 }
 
 .c-vendor {
-  font-size: 11px;
+  font-size: 12px;
   color: #8f959e;
-  margin: 2px 0 4px;
+  margin: 3px 0 5px;
+  line-height: 1.5;
   /* 服务商列表窄，vendor 文字长 —— 限制两行并省略，
      避免出现「CogVideoX 等」这种孤字换行 */
   display: -webkit-box;
@@ -991,13 +1086,13 @@ function barWidth(b: CostBucket): string {
 }
 
 .r-cap {
-  font-size: 12px;
+  font-size: 13px;
   color: #1f2329;
   font-weight: 500;
 }
 
 .r-chain {
-  font-size: 11px;
+  font-size: 12px;
   color: #8f959e;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1006,9 +1101,23 @@ function barWidth(b: CostBucket): string {
 
 .help {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
   line-height: 1.4;
+}
+
+/* 密钥已保存的回显行：成功色，但低调 */
+.secret-mask {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #2f9e6e;
+}
+
+.secret-mask-icon {
+  font-size: 13px;
 }
 
 .caps {
@@ -1019,7 +1128,7 @@ function barWidth(b: CostBucket): string {
 }
 
 .cap-group-name {
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
   margin-bottom: 2px;
 }
@@ -1048,7 +1157,7 @@ function barWidth(b: CostBucket): string {
 }
 
 .section-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: #1f2329;
   display: flex;
@@ -1057,7 +1166,7 @@ function barWidth(b: CostBucket): string {
 }
 
 .section-hint {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 400;
   color: #8f959e;
 }
@@ -1101,7 +1210,7 @@ function barWidth(b: CostBucket): string {
 .c-label {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 15px;
   color: #1f2329;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1131,14 +1240,14 @@ function barWidth(b: CostBucket): string {
   border-radius: 50%;
   background: #2b5aed;
   color: #fff;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .chain-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 15px;
   color: #1f2329;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1149,7 +1258,7 @@ function barWidth(b: CostBucket): string {
   padding: 12px;
   border: 1px dashed #dcdfe6;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
   text-align: center;
   line-height: 1.6;
@@ -1159,7 +1268,7 @@ function barWidth(b: CostBucket): string {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 15px;
   color: #646a73;
   padding-top: 4px;
   border-top: 1px solid #f0f1f2;
@@ -1167,37 +1276,21 @@ function barWidth(b: CostBucket): string {
 
 /* ────────────────── 运行看板 ────────────────── */
 
+/* 抽屉里的看板：不再套卡片壳，避免「卡中卡」 */
 .boards-panel {
-  /* 这一页没有通用的 .panel 类（左栏是 .catalog、右栏是 .form-panel），
-     所以看板要把容器样式写全 */
-  margin-top: 12px;
-  background: #fff;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
-  padding: 14px;
+  padding: 0 4px;
 }
-
-.board-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.board-head .panel-title {
-  margin-bottom: 0;
-}
+/* .drawer-head / .drawer-title 在全局 styles/index.css，与选题池抽屉共用 */
 
 .board-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
   color: #1f2329;
 }
 
 .board-hint {
   margin-left: 10px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
   /* 窄屏时摘要可以先折行，不能把标题顶出去 */
   overflow: hidden;
@@ -1211,7 +1304,7 @@ function barWidth(b: CostBucket): string {
 
 .board-empty {
   padding: 12px;
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
 }
 
@@ -1244,17 +1337,22 @@ function barWidth(b: CostBucket): string {
 .health-main {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 6px 8px;
+  flex-wrap: wrap;
   min-width: 0;
-  flex: 1 1 260px;
+  flex: 1 1 380px;
 }
 
+/**
+ * 配置名要完整展示：管理端看的是「哪套配置出了问题」，
+ * 名字被截断等于没信息。允许换行，不加省略号。
+ */
 .health-name {
-  font-size: 13px;
+  flex: 1 1 100%;
+  font-size: 14px;
+  line-height: 1.5;
   color: #1f2329;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 
 .dot {
@@ -1277,7 +1375,7 @@ function barWidth(b: CostBucket): string {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
 }
 
@@ -1309,17 +1407,16 @@ function barWidth(b: CostBucket): string {
 .cost-item {
   display: grid;
   /* 标签列定宽，条子吃剩余空间，金额和次数定宽右对齐 */
-  grid-template-columns: minmax(90px, 160px) 1fr auto auto;
+  grid-template-columns: minmax(120px, 220px) 1fr auto auto;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .cost-label {
   color: #1f2329;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.5;
+  word-break: break-word;
 }
 
 .cost-bar {

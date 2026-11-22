@@ -175,14 +175,14 @@ onMounted(load);
 
 .title {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   color: #1f2329;
 }
 
 .sub {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
 }
 
@@ -202,12 +202,12 @@ onMounted(load);
 }
 
 .detail {
-  font-size: 12px;
+  font-size: 14px;
   color: #4e5969;
 }
 
 .detail-id {
-  font-size: 10px;
+  font-size: 12px;
   color: #c0c4cc;
   margin-top: 2px;
 }

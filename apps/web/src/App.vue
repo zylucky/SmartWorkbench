@@ -56,11 +56,11 @@ const roleNames = computed(() => {
 
   <div v-else class="app-shell">
     <header class="app-header">
-      <div class="logo">
+      <RouterLink class="logo" to="/">
         <svg
           class="logo-mark"
-          width="28"
-          height="28"
+          width="36"
+          height="36"
           viewBox="0 0 28 28"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
@@ -91,7 +91,7 @@ const roleNames = computed(() => {
           <div class="logo-cn">智能工作台</div>
           <div class="logo-en">SMART WORKBENCH</div>
         </div>
-      </div>
+      </RouterLink>
 
       <nav class="app-nav">
         <template v-for="m in visibleMenus" :key="m.code">
@@ -186,12 +186,13 @@ const roleNames = computed(() => {
 }
 
 .app-header {
-  height: 52px;
-  flex: 0 0 52px;
+  /* 顶栏随 logo 一起放大，避免图标贴边 */
+  height: 60px;
+  flex: 0 0 60px;
   display: flex;
   align-items: center;
-  gap: 24px;
-  padding: 0 16px;
+  gap: 22px;
+  padding: 0 20px;
   background: #fff;
   border-bottom: 1px solid #e5e6eb;
   z-index: 10;
@@ -200,12 +201,19 @@ const roleNames = computed(() => {
 .logo {
   display: flex;
   align-items: center;
-  gap: 8px;
-  cursor: default;
+  gap: 10px;
+  cursor: pointer;
+  text-decoration: none;
+  border-radius: 8px;
+  transition: opacity 0.15s;
+}
+
+.logo:hover {
+  opacity: 0.82;
 }
 
 .logo-mark {
-  flex: 0 0 28px;
+  flex: 0 0 36px;
 }
 
 .logo-text {
@@ -213,14 +221,14 @@ const roleNames = computed(() => {
 }
 
 .logo-cn {
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
   color: #1f2329;
   letter-spacing: 0.3px;
 }
 
 .logo-en {
-  font-size: 9px;
+  font-size: 10px;
   color: #8f959e;
   letter-spacing: 1.2px;
 }
@@ -236,10 +244,10 @@ const roleNames = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 6px;
-  font-size: 13px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 15px;
   color: #646a73;
   text-decoration: none;
   cursor: pointer;
@@ -260,7 +268,7 @@ const roleNames = computed(() => {
 }
 
 .nav-caret {
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
 }
 
@@ -274,8 +282,8 @@ const roleNames = computed(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
-  padding: 0 8px;
+  height: 40px;
+  padding: 0 10px;
   border-radius: 8px;
   cursor: pointer;
   outline: none;
@@ -286,12 +294,12 @@ const roleNames = computed(() => {
 }
 
 .avatar {
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   background: #eaf0ff;
   color: #2b5aed;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -305,12 +313,12 @@ const roleNames = computed(() => {
 }
 
 .user-name {
-  font-size: 12px;
+  font-size: 14px;
   color: #1f2329;
 }
 
 .user-role {
-  font-size: 10px;
+  font-size: 12px;
   color: #8f959e;
 }
 

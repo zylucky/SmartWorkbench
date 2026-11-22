@@ -17,8 +17,18 @@ body {
   margin: 0;
   background: var(--sw-bg);
   color: var(--sw-text-1);
+  /* 全站基准字号：14px（原先 12px 偏小，长时间看容易疲劳） */
+  font-size: 14px;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Element Plus 组件字号跟随全站基准走 */
+:root {
+  --el-font-size-base: 14px;
+  --el-font-size-small: 13px;
+  --el-font-size-extra-small: 12px;
 }
 
 /* 滚动条：细一点，不抢视觉 */
@@ -46,5 +56,20 @@ body {
 }
 
 .el-radio-button__inner {
-  font-size: 12px;
+  font-size: 14px;
+}
+
+/* ────────────── 抽屉标题（运行看板 / 选题池 等共用） ────────────── */
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-right: 20px;
+}
+
+.drawer-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1f2329;
 }

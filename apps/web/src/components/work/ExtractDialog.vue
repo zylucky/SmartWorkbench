@@ -63,34 +63,44 @@ function close(): void {
     @close="close"
   >
     <div v-loading="loading" class="extract-body">
+      <!--
+        没有链接也要能解析：视频号作品流常常不回 workUrl，
+        但标题本身就是完整文案。此前这里用「没有链接」把整个弹窗锁死，
+        表现为点了 AI 解析永远没反应。
+      -->
       <el-alert
         v-if="!work?.workUrl"
-        type="warning"
+        type="info"
         :closable="false"
-        title="该作品没有可解析的链接"
+        title="该作品未提供原始链接，将基于标题/文案解析"
+        class="link-hint"
       />
 
-      <template v-else>
-        <section v-if="result" class="block">
-          <div class="block-title">原文案</div>
-          <div class="original">{{ result.original }}</div>
-        </section>
+      <section v-if="result" class="block">
+        <div class="block-title">原文案</div>
+        <div class="original">{{ result.original }}</div>
+      </section>
 
-        <section v-if="result?.segments?.length" class="block">
-          <div class="block-title">结构拆解</div>
-          <div class="segments">
-            <div v-for="(seg, i) in result.segments" :key="i" class="segment">
-              <span class="seg-role">{{ seg.role }}</span>
-              <span class="seg-text">{{ seg.text }}</span>
-            </div>
+      <section v-if="result?.segments?.length" class="block">
+        <div class="block-title">结构拆解</div>
+        <div class="segments">
+          <div v-for="(seg, i) in result.segments" :key="i" class="segment">
+            <span class="seg-role">{{ seg.role }}</span>
+            <span class="seg-text">{{ seg.text }}</span>
           </div>
-        </section>
+        </div>
+      </section>
 
-        <section v-if="result?.rewritten" class="block">
-          <div class="block-title">改写稿</div>
-          <div class="rewritten">{{ result.rewritten }}</div>
-        </section>
-      </template>
+      <section v-if="result?.rewritten" class="block">
+        <div class="block-title">改写稿</div>
+        <div class="rewritten">{{ result.rewritten }}</div>
+      </section>
+
+      <el-empty
+        v-if="!loading && !result"
+        description="解析失败，请稍后重试"
+        :image-size="60"
+      />
     </div>
 
     <template #footer>
@@ -111,12 +121,16 @@ function close(): void {
   min-height: 220px;
 }
 
+.link-hint {
+  margin-bottom: 12px;
+}
+
 .block {
   margin-bottom: 16px;
 }
 
 .block-title {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   color: #646a73;
   margin-bottom: 6px;
@@ -126,7 +140,7 @@ function close(): void {
   padding: 10px 12px;
   background: #f7f8fa;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.7;
   color: #1f2329;
   white-space: pre-wrap;
@@ -142,7 +156,7 @@ function close(): void {
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.6;
 }
 
@@ -152,7 +166,7 @@ function close(): void {
   border-radius: 4px;
   background: #eaf0ff;
   color: #2b5aed;
-  font-size: 11px;
+  font-size: 13px;
   text-align: center;
 }
 
@@ -165,7 +179,7 @@ function close(): void {
   padding: 10px 12px;
   background: #f0f9eb;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.7;
   color: #1f2329;
   white-space: pre-wrap;

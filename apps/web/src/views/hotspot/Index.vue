@@ -26,6 +26,39 @@ import type { Work } from '@shuzi/contracts';
  */
 const store = useHotspotStore();
 
+/**
+ * 榜单日期文案。
+ *
+ * 接口的 rankDate 留空表示「最新榜」，直接展示当天日期；
+ * 将来支持按日期查榜时，展示的是用户选中的日期。
+ */
+const rankDateText = computed(() => {
+  if (store.rankDate) return store.rankDate;
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+});
+
+/**
+ * 分组 → 图标。
+ *
+ * 用语义对应的线性图标，而不是「每个赛道一个图标」——
+ * 28 个赛道各配一个图标既记不住，也会把侧栏塞满视觉噪音。
+ * 图标按组分，用户扫一眼就能定位到大致区块。
+ */
+const GROUP_ICONS: Record<string, string> = {
+  热门内容赛道: 'Star',
+  生活方式赛道: 'Coffee',
+  垂直行业赛道: 'OfficeBuilding',
+  综合创作赛道: 'MagicStick',
+  个人成长: 'Reading',
+};
+
+function groupIcon(group: string): string {
+  return GROUP_ICONS[group] ?? 'Grid';
+}
+
 const dialogVisible = ref(false);
 const dialogWork = ref<Work | null>(null);
 
@@ -153,19 +186,33 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   <div class="hotspot-page">
     <!-- 左栏：赛道树 -->
     <aside class="col-tracks">
-      <div class="col-title">赛道</div>
+      <div class="col-title">
+        <span class="col-title-main">
+          <el-icon class="col-title-icon"><Compass /></el-icon>
+          <span>赛道</span>
+        </span>
+      </div>
       <div class="track-groups">
         <div v-for="g in store.trackGroups" :key="g.group" class="track-group">
-          <div class="group-name">{{ g.group }}</div>
-          <button
-            v-for="item in g.items"
-            :key="item.label"
-            class="track-item"
-            :class="{ active: store.currentTrack === item.label }"
-            @click="store.selectTrack(item.label)"
-          >
-            {{ item.label }}
-          </button>
+          <div class="group-name">
+            <el-icon class="group-icon" aria-hidden="true">
+              <component :is="groupIcon(g.group)" />
+            </el-icon>
+            <span class="group-label">{{ g.group }}</span>
+            <span class="group-count">{{ g.items.length }}</span>
+          </div>
+          <div class="track-grid">
+            <button
+              v-for="item in g.items"
+              :key="item.label"
+              class="track-item"
+              :class="{ active: store.currentTrack === item.label }"
+              :title="item.label"
+              @click="store.selectTrack(item.label)"
+            >
+              <span class="track-label">{{ item.label }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </aside>
@@ -177,14 +224,12 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
           v-model="store.keyword"
           placeholder="搜索作品"
           clearable
-          size="small"
-          style="width: 220px"
+          style="width: 300px"
           @keyup.enter="store.loadWorks()"
           @clear="store.loadWorks()"
         />
         <el-radio-group
           :model-value="store.sort"
-          size="small"
           @update:model-value="store.setSort($event as never)"
         >
           <el-radio-button
@@ -196,7 +241,7 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
           </el-radio-button>
         </el-radio-group>
         <span class="total">共 {{ formatCount(store.worksTotal) }} 条</span>
-        <el-button size="small" plain @click="onOpenTopics"> 选题池 </el-button>
+        <el-button plain @click="onOpenTopics"> 选题池 </el-button>
       </div>
 
       <div v-loading="store.worksLoading" class="works-body">
@@ -221,27 +266,24 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 
     <!-- 右栏：每日热榜 -->
     <aside class="col-rank">
-      <div class="col-title">
-        每日热榜
-        <div class="rank-tools">
-          <el-select
-            :model-value="store.rankPlatform"
-            size="small"
-            style="width: 78px"
-            @update:model-value="store.setRankPlatform($event as string)"
-          >
-            <el-option label="抖音" value="douyin" />
-            <el-option label="视频号" value="shipinhao" />
-          </el-select>
-          <el-select
-            v-model="store.rankDate"
-            size="small"
-            placeholder="榜单日期"
-            style="width: 104px"
-            @change="store.setRankDate($event as string)"
-          >
-            <el-option label="最新" value="" />
-          </el-select>
+      <div class="rank-head">
+        <div class="rank-head-row">
+          <span class="rank-title-text">每日热榜</span>
+          <div class="rank-tools">
+            <el-select
+              :model-value="store.rankPlatform"
+              size="small"
+              @update:model-value="store.setRankPlatform($event as string)"
+            >
+              <el-option label="抖音" value="douyin" />
+              <el-option label="视频号" value="shipinhao" />
+            </el-select>
+          </div>
+        </div>
+        <!-- 榜单日期：只展示不用下拉（当前只有「最新」一种） -->
+        <div class="rank-date-line">
+          <span class="rank-date-label">榜单日期</span>
+          <span class="rank-date-value">{{ rankDateText }}</span>
         </div>
       </div>
 
@@ -298,12 +340,17 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
     />
 
     <!-- 选题池抽屉 -->
-    <el-drawer v-model="topicsVisible" title="选题池" size="480px">
+    <el-drawer v-model="topicsVisible" size="min(560px, 92vw)">
+      <template #header>
+        <div class="drawer-head">
+          <span class="drawer-title">选题池</span>
+        </div>
+      </template>
+
       <div class="topics-toolbar">
         <el-select
           v-model="topicsStatus"
-          size="small"
-          style="width: 96px"
+          style="width: 116px"
           @change="
             () => {
               topicsPage = 1;
@@ -320,7 +367,6 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
         </el-select>
         <el-input
           v-model="topicsKeyword"
-          size="small"
           placeholder="搜索标题或文案"
           clearable
           style="flex: 1"
@@ -411,7 +457,7 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 <style scoped>
 .hotspot-page {
   display: grid;
-  grid-template-columns: 200px 1fr 280px;
+  grid-template-columns: 262px 1fr 280px;
   gap: 12px;
   padding: 12px;
   height: 100%;
@@ -431,50 +477,193 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 }
 
 .col-title {
-  height: 40px;
-  flex: 0 0 40px;
+  height: 46px;
+  flex: 0 0 46px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: #1f2329;
   border-bottom: 1px solid #f0f1f2;
+  /* 字号放大后右栏标题容易被右侧控件挤换行，这里锁死单行 */
+  white-space: nowrap;
+}
+
+.col-title-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.col-title-icon {
+  font-size: 16px;
+  color: #2b5aed;
+}
+
+/* 右栏头部：标题行 + 日期行（比左栏多一行，高度自适应） */
+.rank-head {
+  flex: 0 0 auto;
+  padding: 11px 12px 10px;
+  border-bottom: 1px solid #f0f1f2;
+}
+
+.rank-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rank-title-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #1f2329;
+  white-space: nowrap;
+}
+
+.rank-date-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.rank-date-label {
+  font-size: 12px;
+  color: #8f959e;
+}
+
+.rank-date-value {
+  font-size: 13px;
+  color: #4e5969;
+  font-variant-numeric: tabular-nums;
 }
 
 .rank-tools {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   align-items: center;
+}
+
+.rank-tools :deep(.el-select) {
+  /* 平台切换下拉：放得下「视频号」三个字即可 */
+  width: 92px !important;
 }
 
 .track-groups {
   flex: 1;
   overflow-y: auto;
-  padding: 6px 0 12px;
+  padding: 4px 0 10px;
 }
 
+/* 细滚动条：赛道多、区域窄，默认滚动条会吃掉 8px 宽度 */
+.track-groups::-webkit-scrollbar {
+  width: 6px;
+}
+
+.track-groups::-webkit-scrollbar-thumb {
+  background: #e5e6eb;
+  border-radius: 3px;
+}
+
+.track-groups::-webkit-scrollbar-thumb:hover {
+  background: #d0d3d9;
+}
+
+.track-group {
+  padding: 0 8px;
+}
+
+/* 组之间留出呼吸空间即可，标题已有底色，不需要再画分隔线 */
+.track-group + .track-group {
+  margin-top: 12px;
+}
+
+/**
+ * 分组标题做成浅色底条。
+ *
+ * 之前标题只是小号灰字，和下面 12px 的分类选项几乎同一层级，
+ * 扫视时很容易把「生活方式赛道」当成一个可点的分类。
+ * 底条 + 加粗深色文字 + 更小的字号，让「区块标题」和「选项」一眼分开。
+ */
 .group-name {
-  padding: 8px 12px 4px;
-  font-size: 11px;
-  color: #8f959e;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  background: #f4f6f9;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2329;
+}
+
+.track-group:first-child .group-name {
+  margin-top: 2px;
+}
+
+.group-icon {
+  flex: 0 0 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  /* 标题图标略浅于文字，避免底条里出现两个视觉重点 */
+  color: #4e5969;
+}
+
+.group-label {
+  flex: 1;
+  color: #1f2329;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  letter-spacing: 0.3px;
+}
+
+.group-count {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 400;
+  color: #9aa1ab;
+}
+
+/* 一行两个分类：minmax(0,1fr) 防止长名字把整列撑宽 */
+.track-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
 }
 
 .track-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 7px 12px 7px 20px;
-  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
-  font-size: 13px;
-  color: #646a73;
+  font-size: 14px;
+  color: #5c636e;
   cursor: pointer;
   transition:
     background 0.15s,
-    color 0.15s;
+    color 0.15s,
+    border-color 0.15s;
+}
+
+.track-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .track-item:hover {
@@ -484,23 +673,25 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 
 .track-item.active {
   background: #eaf0ff;
+  border-color: #d6e2ff;
   color: #2b5aed;
   font-weight: 500;
 }
 
 .col-toolbar {
-  height: 40px;
-  flex: 0 0 40px;
+  /* 字号放大后，工具栏跟着加高，避免控件上下贴边 */
+  height: 54px;
+  flex: 0 0 54px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 12px;
+  gap: 14px;
+  padding: 0 16px;
   border-bottom: 1px solid #f0f1f2;
 }
 
 .total {
   margin-left: auto;
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
 }
 
@@ -508,20 +699,21 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px;
+  padding: 16px;
 }
 
 .works-grid {
+  /* 卡片加宽、间距加大：同样是一屏信息，留白够才不显拥挤 */
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 18px;
 }
 
 .rank-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 0;
+  padding: 10px 0;
 }
 
 .rank-list {
@@ -532,18 +724,18 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 
 .rank-item {
   display: flex;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 10px;
+  padding: 11px 14px;
   border-bottom: 1px solid #f7f8fa;
 }
 
 .rank-no {
-  flex: 0 0 18px;
+  flex: 0 0 22px;
   text-align: center;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   color: #8f959e;
-  line-height: 18px;
+  line-height: 22px;
 }
 
 .rank-no.top-1 {
@@ -562,7 +754,7 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 }
 
 .rank-title {
-  font-size: 13px;
+  font-size: 15px;
   color: #1f2329;
   line-height: 1.4;
   display: -webkit-box;
@@ -581,7 +773,7 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 
 .rank-meta {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
 }
 
@@ -589,7 +781,7 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   margin-top: 3px;
   display: flex;
   gap: 10px;
-  font-size: 11px;
+  font-size: 13px;
   color: #646a73;
 }
 
@@ -604,14 +796,14 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 .topics-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-height: 120px;
 }
 
 .topic-item {
-  padding: 10px 12px;
+  padding: 14px 16px;
   border: 1px solid #eef0f3;
-  border-radius: 6px;
+  border-radius: 8px;
   background: #fafbfc;
 }
 
@@ -623,12 +815,16 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 }
 
 .topic-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
+  line-height: 1.55;
   color: #1f2329;
+  /* 标题允许两行：选题标题普遍很长，单行截断太浪费 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .topic-meta {
@@ -636,13 +832,13 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
 }
 
 .topic-script {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.6;
   color: #646a73;
   /* 文案可能很长，限制三行 */
@@ -656,8 +852,8 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 .topic-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px;
-  margin-top: 6px;
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .topics-pager {

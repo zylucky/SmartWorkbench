@@ -72,6 +72,33 @@ export function parseTopics(raw: unknown): string[] {
 }
 
 /**
+ * 拼作品链接。
+ *
+ * 视频号的可打开地址是 `feed?oid=xx&nid=yy` 形态，单靠 objectId 拼不出来，
+ * 上游没回 oid/nid 或直链时宁可留空 —— 前端会明确提示「未提供链接」，
+ * 而不是给一个打不开的假地址。
+ */
+function buildWorkUrl(raw: Record<string, unknown>): string | undefined {
+  const direct = str(
+    raw.url ??
+      raw.workUrl ??
+      raw.videoUrl ??
+      raw.shareUrl ??
+      raw.jumpUrl ??
+      raw.link ??
+      '',
+  );
+  if (direct) return direct;
+
+  const oid = str(raw.oid ?? '');
+  const nid = str(raw.nid ?? '');
+  if (oid && nid) {
+    return `https://channels.weixin.qq.com/web/pages/feed?oid=${oid}&nid=${nid}`;
+  }
+  return undefined;
+}
+
+/**
  * 视频号作品 → 契约 Work。
  *
  * 同时兼容 AI 作品流（querySphAiMsgs）与作品搜索（searchWork）两套字段。
@@ -79,16 +106,19 @@ export function parseTopics(raw: unknown): string[] {
 export function toWork(raw: Record<string, unknown>): Work {
   const topics = parseTopics(raw.topic ?? raw.topics);
   const typeTopics = parseTopics(raw.type);
+  const id = str(
+    raw.photoId ?? raw.videoId ?? raw.exportId ?? raw.objectId ?? '',
+  );
 
   return {
-    id: str(raw.photoId ?? raw.videoId ?? raw.exportId ?? raw.objectId ?? ''),
+    id,
     platform: 'shipinhao',
     track: str(raw.category ?? ''),
     title: str(raw.title ?? raw.description ?? '').trim(),
     author: str(raw.userName ?? raw.nickname ?? raw.accountName ?? '').trim(),
     authorFans: num(raw.followerCount ?? raw.fansCount ?? 0) || undefined,
     coverUrl: str(raw.coverUrl ?? raw.thumbUrl ?? '') || undefined,
-    workUrl: str(raw.url ?? raw.workUrl ?? raw.videoUrl ?? '') || undefined,
+    workUrl: buildWorkUrl(raw),
     likeCount: num(raw.likeCount),
     commentCount: num(raw.commentCount),
     collectCount: num(raw.favCount ?? raw.collectCount),

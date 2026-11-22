@@ -145,21 +145,21 @@ async function submit(): Promise<void> {
 
 .cp-title {
   margin: 0;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 600;
   color: #1f2329;
 }
 
 .cp-sub {
   margin: 8px 0 24px;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.7;
   color: #8f959e;
 }
 
 .cp-error {
   margin: -6px 0 12px;
-  font-size: 12px;
+  font-size: 14px;
   color: #d54941;
 }
 

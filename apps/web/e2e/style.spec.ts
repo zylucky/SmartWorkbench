@@ -437,12 +437,15 @@ test.describe('成片任务列表', () => {
 /**
  * 运行看板（PRD 的 D6 健康看板 / D8 成本统计）。
  *
- * 默认收起（配置页主线是「配服务商」，看板是旁路），
- * 展开才请求数据 —— 这两点都要锁住，否则以后容易被改回「一进来就查全表」。
+ * 看板收在抽屉里（配置页主线是「配服务商」，看板是旁路），
+ * 折叠区默认收起、展开才请求数据 —— 这两点都要锁住，
+ * 否则以后容易被改回「一进来就查全表」。
  */
 test.describe('运行看板', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/settings', { waitUntil: 'domcontentloaded' });
+    // 入口在页面右上角，点开抽屉才看得到看板
+    await page.getByRole('button', { name: '运行看板' }).click();
     await page.waitForSelector('.boards-panel', { timeout: 15_000 });
   });
 

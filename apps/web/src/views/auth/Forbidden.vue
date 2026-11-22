@@ -52,14 +52,14 @@ const auth = useAuthStore();
 
 .fb-title {
   margin: 8px 0 10px;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   color: #1f2329;
 }
 
 .fb-desc {
   margin: 0 0 22px;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.8;
   color: #646a73;
 }

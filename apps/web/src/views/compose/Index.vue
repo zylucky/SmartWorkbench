@@ -656,7 +656,7 @@ async function onMatch(): Promise<void> {
 }
 
 .stat-label {
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
 }
 
@@ -678,7 +678,7 @@ async function onMatch(): Promise<void> {
 }
 
 .unit {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 400;
   color: #8f959e;
   margin-left: 2px;
@@ -686,7 +686,7 @@ async function onMatch(): Promise<void> {
 
 .stat-note {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
   line-height: 1.5;
   word-break: break-all;
@@ -707,7 +707,7 @@ async function onMatch(): Promise<void> {
 }
 
 .panel-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: #1f2329;
   margin-bottom: 10px;
@@ -724,7 +724,7 @@ async function onMatch(): Promise<void> {
 }
 
 .match-count {
-  font-size: 12px;
+  font-size: 14px;
   color: #646a73;
   margin-bottom: 8px;
 }
@@ -742,7 +742,7 @@ async function onMatch(): Promise<void> {
   padding: 6px 8px;
   background: #f7f8fa;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .m-icon {
@@ -767,7 +767,7 @@ async function onMatch(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.7;
 }
 
@@ -776,7 +776,7 @@ async function onMatch(): Promise<void> {
   border-radius: 3px;
   background: rgb(0 0 0 / 6%);
   font-family: 'Cascadia Code', Consolas, monospace;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .ffmpeg-guide a {
@@ -848,7 +848,7 @@ async function onMatch(): Promise<void> {
 }
 
 .job-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
   color: #1f2329;
   /* 单行省略：标题可能很长，不能把布局撑破 */
@@ -862,13 +862,13 @@ async function onMatch(): Promise<void> {
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
 }
 
 .job-error {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.5;
   color: #d93026;
   /* 错误信息可能很长，限制两行避免撑高 */
@@ -889,7 +889,7 @@ async function onMatch(): Promise<void> {
 
 .job-fail-hint,
 .job-wait-hint {
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
   white-space: nowrap;
 }
@@ -911,7 +911,7 @@ async function onMatch(): Promise<void> {
   display: flex;
   gap: 12px;
   margin-top: 8px;
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
 }
 
@@ -919,7 +919,7 @@ async function onMatch(): Promise<void> {
 
 .pub-target {
   margin-bottom: 10px;
-  font-size: 12px;
+  font-size: 14px;
   color: #646a73;
   padding: 8px 10px;
   background: #f7f8fa;
@@ -955,13 +955,13 @@ async function onMatch(): Promise<void> {
 }
 
 .pub-platform-name {
-  font-size: 12px;
+  font-size: 14px;
   color: #1f2329;
 }
 
 .pub-hint {
   margin-top: 6px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.6;
   color: #8f959e;
 }
@@ -983,7 +983,7 @@ async function onMatch(): Promise<void> {
 }
 
 .pub-records-title {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
   color: #1f2329;
   margin-bottom: 8px;
@@ -997,7 +997,7 @@ async function onMatch(): Promise<void> {
   padding: 6px 8px;
   border-radius: 4px;
   background: #fafbfc;
-  font-size: 11px;
+  font-size: 13px;
   margin-bottom: 6px;
 }
 

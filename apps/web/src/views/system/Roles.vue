@@ -340,14 +340,14 @@ onMounted(load);
 
 .title {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   color: #1f2329;
 }
 
 .sub {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: 14px;
   color: #8f959e;
 }
 
@@ -392,14 +392,14 @@ onMounted(load);
 }
 
 .role-name {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
   color: #1f2329;
 }
 
 .role-meta {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
 }
 
@@ -418,14 +418,14 @@ onMounted(load);
 
 .detail-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: #1f2329;
 }
 
 .detail-sub {
   margin: 4px 0 0;
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
 }
 
@@ -442,13 +442,13 @@ onMounted(load);
 }
 
 .perm-title {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
   color: #1f2329;
 }
 
 .perm-note {
-  font-size: 11px;
+  font-size: 13px;
   color: #8f959e;
 }
 
@@ -467,12 +467,12 @@ onMounted(load);
 }
 
 .tree-label {
-  font-size: 13px;
+  font-size: 15px;
   color: #1f2329;
 }
 
 .tree-tag {
-  font-size: 10px;
+  font-size: 12px;
   color: #8f959e;
   border: 1px solid #e5e6eb;
   border-radius: 3px;
@@ -480,7 +480,7 @@ onMounted(load);
 }
 
 .tree-code {
-  font-size: 11px;
+  font-size: 13px;
   color: #c0c4cc;
 }
 
