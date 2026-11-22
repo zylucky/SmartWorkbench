@@ -433,3 +433,65 @@ test.describe('成片任务列表', () => {
     expect(titleOverflow.wrap).toBe('nowrap');
   });
 });
+
+/**
+ * 运行看板（PRD 的 D6 健康看板 / D8 成本统计）。
+ *
+ * 默认收起（配置页主线是「配服务商」，看板是旁路），
+ * 展开才请求数据 —— 这两点都要锁住，否则以后容易被改回「一进来就查全表」。
+ */
+test.describe('运行看板', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/settings', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.boards-panel', { timeout: 15_000 });
+  });
+
+  test('默认收起，标题可见', async ({ page }) => {
+    await expect(page.locator('.boards-panel')).toBeVisible();
+    await expect(page.locator('.board-title').first()).toBeVisible();
+    // 收起状态：内容区不可见
+    await expect(page.locator('.health-list')).toBeHidden();
+  });
+
+  test('展开健康看板后有条目且无溢出', async ({ page }) => {
+    await page
+      .locator('.boards-panel .el-collapse-item__header')
+      .first()
+      .click();
+    // 等请求回来渲染
+    await page.waitForSelector('.health-item, .board-empty', {
+      timeout: 10_000,
+    });
+
+    const items = page.locator('.health-item');
+    const count = await items.count();
+    if (count > 0) {
+      // 每条都要有状态点和配置名
+      await expect(items.first().locator('.dot')).toBeVisible();
+      await expect(items.first().locator('.health-name')).toBeVisible();
+      // 24 小时统计必须渲染（哪怕是「0 次」）
+      await expect(items.first().locator('.health-stats')).toBeVisible();
+    }
+
+    const overflow = await detectHorizontalOverflow(page);
+    expect(overflow).toEqual([]);
+  });
+
+  test('切换成本维度不报错', async ({ page }) => {
+    await page
+      .locator('.boards-panel .el-collapse-item__header')
+      .nth(1)
+      .click();
+    await page.waitForTimeout(1200);
+
+    const tabs = page.locator('.cost-toolbar .el-radio-button');
+    await expect(tabs).toHaveCount(3);
+    await tabs.nth(1).click();
+    await page.waitForTimeout(400);
+
+    // 切换后布局不能塌
+    await expect(page.locator('.cost-toolbar')).toBeVisible();
+    const overflow = await detectHorizontalOverflow(page);
+    expect(overflow).toEqual([]);
+  });
+});

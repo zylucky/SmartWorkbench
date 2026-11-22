@@ -144,11 +144,18 @@ model ProviderCallLog {
   durationMs       Int
   ok               Boolean
   errorCode        String?
-  /// 上游返回的计费信息 / 积分消耗
+  /// 上游返回的原始计费信息 / 积分消耗
   cost             Json?
+  /// 归一化后的金额（元）。
+  ///
+  /// 单独开一个数值列而不是从 `cost` Json 里取：
+  /// Json 字段没法在 SQL 里求和/分组，成本统计要么全量读到内存再算（数据一多就慢），
+  /// 要么加这么一列。这里选后者。
+  costAmount       Float    @default(0)
   createdAt        DateTime @default(now())
 
   @@index([capability, createdAt])
   @@index([providerId, createdAt])
+  @@index([createdAt])
   @@map("provider_call_logs")
 }

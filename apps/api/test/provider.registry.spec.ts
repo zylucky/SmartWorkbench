@@ -91,9 +91,25 @@ function makeRegistry(): {
     delete: async () => undefined,
     saveRoute: async () => undefined,
   };
+  // 审计是旁路（fire-and-forget），测试里给个空实现即可 ——
+  // 路由与降级的断言不依赖它
+  const audit = {
+    record: () => undefined,
+    aggregate24h: async () => new Map(),
+    lastCallPerConfig: async () => new Map(),
+    costReport: async () => ({
+      range: { from: '', to: '', days: 7 },
+      total: { amount: 0, calls: 0, failed: 0 },
+      byProvider: [],
+      byCapability: [],
+      byDay: [],
+    }),
+  };
+
   const registry = new ProviderRegistry(
     secrets as unknown as SecretStore,
     store as never,
+    audit as never,
   );
   return { registry, secrets };
 }

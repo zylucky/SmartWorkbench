@@ -12,6 +12,7 @@ import {
 } from '@shuzi/contracts';
 import { SecretStore } from './secret.store';
 import { ProviderConfigStore } from './provider-config.store';
+import { CallAuditService } from './call-audit.service';
 
 /**
  * Provider 注册表 —— 全平台唯一的「能力调用入口」。
@@ -38,6 +39,7 @@ export class ProviderRegistry {
   constructor(
     private readonly secrets: SecretStore,
     private readonly store: ProviderConfigStore,
+    private readonly audit: CallAuditService,
   ) {}
 
   // ============ Provider 实例注册 ============
@@ -284,6 +286,7 @@ export class ProviderRegistry {
       if (!provider) continue;
       if (!config.enabledCapabilities.includes(capability)) continue;
 
+      const startedMs = Date.now();
       try {
         const result = await this.invokeOne(
           provider,
@@ -294,6 +297,22 @@ export class ProviderRegistry {
           ctx,
         );
         await this.markHealthy(config.id);
+
+        // 审计是旁路，不阻塞、不抛错（见 CallAuditService 的注释）
+        const estimate = provider.estimateCost?.(operation, input);
+        this.audit.record({
+          userId: ctx.userId,
+          capability,
+          providerId: provider.descriptor.id,
+          providerConfigId: config.id,
+          operation,
+          requestId: ctx.requestId,
+          durationMs: Date.now() - startedMs,
+          ok: true,
+          costAmount: estimate?.amount,
+          rawCost: estimate,
+        });
+
         return result;
       } catch (e) {
         const err = toProviderError(e, {
@@ -305,6 +324,20 @@ export class ProviderRegistry {
         this.logger.warn(
           `Provider ${provider.descriptor.id}/${operation} 失败: ${err.code} ${err.message}`,
         );
+
+        // 失败也记审计 —— 排查「到底是哪一环挂了、挂了几次」全靠这张表
+        this.audit.record({
+          userId: ctx.userId,
+          capability,
+          providerId: provider.descriptor.id,
+          providerConfigId: config.id,
+          operation,
+          requestId: ctx.requestId,
+          durationMs: Date.now() - startedMs,
+          ok: false,
+          errorCode: err.code,
+        });
+
         // 不可重试的错误直接抛给用户，继续降级只是浪费时间
         if (!err.retryable) throw err;
       }

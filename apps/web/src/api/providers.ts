@@ -2,6 +2,8 @@ import { del, get, post, put } from './client';
 import type {
   Capability,
   CapabilityRoute,
+  CostReport,
+  HealthBoard,
   ProviderConfigView,
   ProviderDescriptor,
 } from '@shuzi/contracts';
@@ -64,4 +66,16 @@ export async function fetchCandidates(
   capability: Capability,
 ): Promise<Array<{ providerId: string; label: string; configIds: string[] }>> {
   return get(`/providers/capabilities/${capability}/candidates`);
+}
+
+/* ────────────────── 健康看板与成本统计（D6/D7/D8） ────────────────── */
+
+/** 健康看板：各配置实例的状态、24 小时调用统计、最近一次调用 */
+export async function fetchHealthBoard(): Promise<HealthBoard> {
+  return get<HealthBoard>('/providers/health');
+}
+
+/** 成本统计（默认最近 7 天） */
+export async function fetchCostReport(days = 7): Promise<CostReport> {
+  return get<CostReport>('/providers/costs', { params: { days } });
 }

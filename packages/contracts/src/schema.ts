@@ -457,9 +457,7 @@ export const estimateResultSchema = z.object({
 });
 export type EstimateResult = z.infer<typeof estimateResultSchema>;
 
-/* ────────────────────────── 成片任务 ────────────────────────── */
-
-/**
+/* ────────────────────────── 成片任务 ────────────────────────── */ /**
  * 成片任务（对应 render_jobs 表）。
  *
  * 字段映射说明：
@@ -508,6 +506,89 @@ export const composeJobStatusFilterSchema = z.enum(COMPOSE_JOB_STATUS_FILTERS);
 export type ComposeJobStatusFilter = z.infer<
   typeof composeJobStatusFilterSchema
 >;
+
+/* ────────────────────── 健康看板与成本统计（D6/D7/D8） ────────────────────── */
+
+/** 单个配置实例的健康视图 */
+export const providerHealthViewSchema = z.object({
+  /** 配置实例 id */
+  id: z.string(),
+  providerId: z.string(),
+  providerLabel: z.string(),
+  name: z.string(),
+  enabled: z.boolean(),
+  priority: z.number().int(),
+  capabilities: z.array(capabilitySchema),
+  /** 注册表里记录的健康状态（来自最近一次调用或健康检查） */
+  ok: z.boolean(),
+  checkedAt: z.string().optional(),
+  consecutiveFailures: z.number().int().default(0),
+  /** 最近 24 小时调用统计 */
+  last24h: z.object({
+    total: z.number().int(),
+    ok: z.number().int(),
+    failed: z.number().int(),
+    avgDurationMs: z.number().int(),
+  }),
+  /** 最近一次调用（没有则缺省） */
+  lastCall: z
+    .object({
+      at: z.string(),
+      ok: z.boolean(),
+      durationMs: z.number().int(),
+      errorCode: z.string().optional(),
+    })
+    .optional(),
+});
+export type ProviderHealthView = z.infer<typeof providerHealthViewSchema>;
+
+export const healthBoardSchema = z.object({
+  generatedAt: z.string(),
+  /** 汇总，便于页面顶部出概览数字 */
+  summary: z.object({
+    totalConfigs: z.number().int(),
+    healthy: z.number().int(),
+    degraded: z.number().int(),
+    disabled: z.number().int(),
+    calls24h: z.number().int(),
+    failed24h: z.number().int(),
+  }),
+  configs: z.array(providerHealthViewSchema),
+});
+export type HealthBoard = z.infer<typeof healthBoardSchema>;
+
+/** 成本统计的分组维度 */
+export const COST_GROUP_BY = ['provider', 'capability', 'day'] as const;
+export const costGroupBySchema = z.enum(COST_GROUP_BY);
+export type CostGroupBy = z.infer<typeof costGroupBySchema>;
+
+export const costBucketSchema = z.object({
+  /** 分组键：providerId / capability / 日期(YYYY-MM-DD) */
+  key: z.string(),
+  /** 展示名（能力与 provider 会翻译成中文，日期原样） */
+  label: z.string(),
+  amount: z.number(),
+  calls: z.number().int(),
+  failed: z.number().int(),
+});
+export type CostBucket = z.infer<typeof costBucketSchema>;
+
+export const costReportSchema = z.object({
+  range: z.object({
+    from: z.string(),
+    to: z.string(),
+    days: z.number().int(),
+  }),
+  total: z.object({
+    amount: z.number(),
+    calls: z.number().int(),
+    failed: z.number().int(),
+  }),
+  byProvider: z.array(costBucketSchema),
+  byCapability: z.array(costBucketSchema),
+  byDay: z.array(costBucketSchema),
+});
+export type CostReport = z.infer<typeof costReportSchema>;
 
 /* ────────────────────────── SSE 事件 ────────────────────────── */
 

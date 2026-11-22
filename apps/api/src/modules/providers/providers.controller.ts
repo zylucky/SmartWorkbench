@@ -6,17 +6,22 @@ import {
   Param,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import {
   capabilitySchema,
   type Capability,
   type CapabilityRoute,
+  type CostReport,
+  type HealthBoard,
   type ProviderConfig,
   type ProviderConfigView,
   type ProviderDescriptor,
+  type ProviderHealthView,
 } from '@shuzi/contracts';
 import { ProviderRegistry } from '../../providers/provider.registry';
 import { SecretStore } from '../../providers/secret.store';
+import { CallAuditService } from '../../providers/call-audit.service';
 
 /**
  * 服务商配置管理 API。
@@ -30,6 +35,7 @@ export class ProvidersController {
   constructor(
     private readonly registry: ProviderRegistry,
     private readonly secrets: SecretStore,
+    private readonly audit: CallAuditService,
   ) {}
 
   /** 所有可配置的 Provider 及其配置表单 schema（前端据此动态渲染表单） */
@@ -170,6 +176,88 @@ export class ProvidersController {
         .filter((c) => c.enabledCapabilities.includes(parsed.data))
         .map((c) => c.id),
     }));
+  }
+
+  /* ────────────────── 健康看板与成本统计（D6/D7/D8） ────────────────── */
+
+  /**
+   * 健康看板。
+   *
+   * 合并三份数据：
+   * 1. 注册表里的配置与健康状态（最近一次调用/健康检查的结果）
+   * 2. 最近 24 小时的调用聚合（总次数、成功率、平均耗时）
+   * 3. 每个配置最近一次调用的明细
+   *
+   * 前端据此能一眼看出「哪家挂了、挂了几次、上次调用是什么时候」。
+   */
+  @Get('health')
+  async health(): Promise<HealthBoard> {
+    const [agg, lastCalls] = await Promise.all([
+      this.audit.aggregate24h(),
+      this.audit.lastCallPerConfig(),
+    ]);
+
+    const configs: ProviderHealthView[] = this.registry
+      .listConfigs()
+      .map((c) => {
+        const descriptor = this.registry.getDescriptor(c.providerId);
+        const stats = agg.get(c.id) ?? {
+          total: 0,
+          ok: 0,
+          failed: 0,
+          avgDurationMs: 0,
+        };
+        return {
+          id: c.id,
+          providerId: c.providerId,
+          providerLabel: descriptor?.label ?? c.providerId,
+          name: c.name,
+          enabled: c.enabled,
+          priority: c.priority,
+          capabilities: c.enabledCapabilities,
+          // 没被调用过时按「未知即可用」处理，不要一上来就报红
+          ok: c.health?.ok ?? true,
+          checkedAt: c.health?.checkedAt,
+          consecutiveFailures: c.health?.consecutiveFailures ?? 0,
+          last24h: stats,
+          lastCall: lastCalls.get(c.id),
+        };
+      })
+      // 有问题的排前面 —— 看板的作用是让人快速发现问题
+      .sort((a, b) => {
+        if (a.ok !== b.ok) return a.ok ? 1 : -1;
+        if (a.consecutiveFailures !== b.consecutiveFailures) {
+          return b.consecutiveFailures - a.consecutiveFailures;
+        }
+        return a.priority - b.priority;
+      });
+
+    const calls24h = configs.reduce((s, c) => s + c.last24h.total, 0);
+    const failed24h = configs.reduce((s, c) => s + c.last24h.failed, 0);
+
+    return {
+      generatedAt: new Date().toISOString(),
+      summary: {
+        totalConfigs: configs.length,
+        healthy: configs.filter((c) => c.enabled && c.ok).length,
+        degraded: configs.filter((c) => c.enabled && !c.ok).length,
+        disabled: configs.filter((c) => !c.enabled).length,
+        calls24h,
+        failed24h,
+      },
+      configs,
+    };
+  }
+
+  /**
+   * 成本统计。
+   *
+   * `days` 默认 7，上限 90 —— 再长就是全表扫了，看板也没必要。
+   */
+  @Get('costs')
+  async costs(@Query('days') days = '7'): Promise<CostReport> {
+    const n = Math.min(90, Math.max(1, Number(days) || 7));
+    return this.audit.costReport(n);
   }
 
   private decryptIfAny(existing?: ProviderConfig): Record<string, string> {

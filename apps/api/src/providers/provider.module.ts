@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { ProviderRegistry } from './provider.registry';
 import { SecretStore } from './secret.store';
 import { ProviderConfigStore } from './provider-config.store';
+import { CallAuditService } from './call-audit.service';
 
 /**
  * Provider 抽象层 —— 全平台唯一的能力调用入口。
@@ -14,8 +15,18 @@ import { ProviderConfigStore } from './provider-config.store';
 @Global()
 @Module({
   imports: [ConfigModule],
-  providers: [ProviderRegistry, SecretStore, ProviderConfigStore],
-  exports: [ProviderRegistry, SecretStore, ProviderConfigStore],
+  providers: [
+    ProviderRegistry,
+    SecretStore,
+    ProviderConfigStore,
+    CallAuditService,
+  ],
+  exports: [
+    ProviderRegistry,
+    SecretStore,
+    ProviderConfigStore,
+    CallAuditService,
+  ],
 })
 export class ProviderModule implements OnApplicationBootstrap {
   constructor(private readonly registry: ProviderRegistry) {}

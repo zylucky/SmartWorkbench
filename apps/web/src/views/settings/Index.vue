@@ -3,8 +3,16 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useProviderStore } from '@/stores/provider';
 import { toastError } from '@/api/client';
+import { formatCost } from '@/utils/format';
 import { CAPABILITY_META, type Capability } from '@shuzi/contracts';
-import type { ProviderConfigView, ProviderDescriptor } from '@shuzi/contracts';
+import type {
+  CostBucket,
+  CostReport,
+  HealthBoard,
+  ProviderConfigView,
+  ProviderDescriptor,
+} from '@shuzi/contracts';
+import { fetchCostReport, fetchHealthBoard } from '@/api/providers';
 
 /**
  * 服务配置页。
@@ -279,6 +287,123 @@ function toggleCandidate(id: string): void {
   } else {
     routeChain.value.push(id);
   }
+}
+
+/* ────────────────── 健康看板与成本统计（D6/D7/D8） ────────────────── */
+
+/**
+ * 看板默认收起。
+ *
+ * 这一页的主线是「配服务商」，看板是旁路信息。
+ * 一进来就铺两张表会把配置入口压到屏幕外。
+ * 展开时再请求 —— 没人看的时候不该白白查库。
+ */
+const openBoards = ref<string[]>([]);
+const boardsLoading = ref(false);
+const boardError = ref('');
+const healthBoard = ref<HealthBoard | null>(null);
+const costReport = ref<CostReport | null>(null);
+const costTab = ref<'provider' | 'capability' | 'day'>('provider');
+const costDays = ref(7);
+
+async function onBoardChange(names: string[]): Promise<void> {
+  boardsLoading.value = true;
+  boardError.value = '';
+  try {
+    if (names.includes('health') && !healthBoard.value) {
+      healthBoard.value = await fetchHealthBoard();
+    }
+    if (names.includes('cost') && !costReport.value) {
+      costReport.value = await fetchCostReport(costDays.value);
+    }
+  } catch (e) {
+    boardError.value = e instanceof Error ? e.message : '看板数据加载失败';
+  } finally {
+    boardsLoading.value = false;
+  }
+}
+
+/** 刷新看板（两个都重新拉） */
+async function refreshBoards(): Promise<void> {
+  boardsLoading.value = true;
+  boardError.value = '';
+  try {
+    const [h, c] = await Promise.all([
+      fetchHealthBoard(),
+      fetchCostReport(costDays.value),
+    ]);
+    healthBoard.value = h;
+    costReport.value = c;
+  } catch (e) {
+    boardError.value = e instanceof Error ? e.message : '看板数据加载失败';
+  } finally {
+    boardsLoading.value = false;
+  }
+}
+
+/** 切换统计天数 */
+async function onCostDaysChange(): Promise<void> {
+  boardsLoading.value = true;
+  try {
+    costReport.value = await fetchCostReport(costDays.value);
+  } catch (e) {
+    toastError(e);
+  } finally {
+    boardsLoading.value = false;
+  }
+}
+
+/** 当前成本 Tab 对应的数据 */
+const costBuckets = computed<CostBucket[]>(() => {
+  const r = costReport.value;
+  if (!r) return [];
+  if (costTab.value === 'provider') return r.byProvider;
+  if (costTab.value === 'capability') return r.byCapability;
+  return r.byDay;
+});
+
+/** 成本条目的展示名：能力要翻译成中文，服务商取配置里的中文名 */
+function costLabel(bucket: CostBucket): string {
+  if (costTab.value === 'capability') {
+    const meta = CAPABILITY_META[bucket.key as Capability];
+    return meta?.label ?? bucket.label;
+  }
+  if (costTab.value === 'provider') {
+    return (
+      store.catalog.find((p) => p.id === bucket.key)?.label ?? bucket.label
+    );
+  }
+  return bucket.label;
+}
+
+/** 成功率（无调用时显示 -） */
+function successRate(ok: number, total: number): string {
+  if (!total) return '-';
+  return `${Math.round((ok / total) * 100)}%`;
+}
+
+/**
+ * 进度条按什么量画。
+ *
+ * 金额全为 0 时（比如热榜这种免费能力、或者 Key 还没配），
+ * 按金额画就全是空槽，看起来像「坏了」。
+ * 这时退回按调用次数画 —— 至少能看出「哪家调得多」。
+ */
+const costMax = computed(() =>
+  Math.max(...costBuckets.value.map((b) => b.amount), 0),
+);
+const callMax = computed(() =>
+  Math.max(...costBuckets.value.map((b) => b.calls), 0),
+);
+/** true = 按金额，false = 按次数 */
+const useAmountBar = computed(() => costMax.value > 0);
+
+function barWidth(b: CostBucket): string {
+  const max = useAmountBar.value ? costMax.value : callMax.value;
+  const val = useAmountBar.value ? b.amount : b.calls;
+  if (!max || !val) return '0%';
+  // 最小 2%：有值但很小的时候也要看得见
+  return `${Math.max(2, Math.round((val / max) * 100))}%`;
 }
 </script>
 
@@ -576,6 +701,146 @@ function toggleCandidate(id: string): void {
         </el-button>
       </template>
     </el-drawer>
+
+    <!-- 运行看板（D6/D7/D8）。默认收起，展开时才请求数据 -->
+    <section class="panel boards-panel">
+      <div class="board-head">
+        <div class="panel-title">运行看板</div>
+        <el-button
+          size="small"
+          text
+          :loading="boardsLoading"
+          @click="refreshBoards"
+        >
+          刷新
+        </el-button>
+      </div>
+
+      <el-alert
+        v-if="boardError"
+        :title="boardError"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="board-error"
+      />
+
+      <el-collapse v-model="openBoards" @change="onBoardChange">
+        <el-collapse-item name="health">
+          <template #title>
+            <span class="board-title">健康看板</span>
+            <span v-if="healthBoard" class="board-hint">
+              {{ healthBoard.summary.healthy }} 正常 ·
+              {{ healthBoard.summary.degraded }} 异常 · 24h
+              {{ healthBoard.summary.calls24h }} 次调用
+            </span>
+          </template>
+
+          <div v-if="!healthBoard" class="board-empty">展开后加载…</div>
+          <div v-else class="health-list">
+            <div
+              v-for="c in healthBoard.configs"
+              :key="c.id"
+              class="health-item"
+              :class="{ 'is-bad': !c.ok }"
+            >
+              <div class="health-main">
+                <span class="dot" :class="c.ok ? 'ok' : 'bad'" />
+                <span class="health-name" :title="c.name">{{ c.name }}</span>
+                <el-tag size="small" effect="plain">{{
+                  c.providerLabel
+                }}</el-tag>
+                <el-tag
+                  v-if="c.consecutiveFailures > 0"
+                  size="small"
+                  type="danger"
+                  effect="plain"
+                >
+                  连续失败 {{ c.consecutiveFailures }}
+                </el-tag>
+                <el-tag
+                  v-if="!c.enabled"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                >
+                  已停用
+                </el-tag>
+              </div>
+              <div class="health-stats">
+                <span>24h {{ c.last24h.total }} 次</span>
+                <span
+                  >成功率 {{ successRate(c.last24h.ok, c.last24h.total) }}</span
+                >
+                <span v-if="c.last24h.avgDurationMs"
+                  >均 {{ c.last24h.avgDurationMs }}ms</span
+                >
+                <span v-if="c.lastCall" :class="{ 'text-bad': !c.lastCall.ok }">
+                  最近 {{ c.lastCall.durationMs }}ms<template
+                    v-if="!c.lastCall.ok"
+                    >· {{ c.lastCall.errorCode }}</template
+                  >
+                </span>
+                <span v-else class="muted">暂无调用</span>
+              </div>
+            </div>
+          </div>
+        </el-collapse-item>
+
+        <el-collapse-item name="cost">
+          <template #title>
+            <span class="board-title">成本统计</span>
+            <span v-if="costReport" class="board-hint">
+              近 {{ costReport.range.days }} 天
+              {{ formatCost(costReport.total.amount) }} ·
+              {{ costReport.total.calls }} 次调用
+            </span>
+          </template>
+
+          <div class="cost-toolbar">
+            <el-radio-group v-model="costTab" size="small">
+              <el-radio-button value="provider">按服务商</el-radio-button>
+              <el-radio-button value="capability">按能力</el-radio-button>
+              <el-radio-button value="day">按天</el-radio-button>
+            </el-radio-group>
+            <el-select
+              v-model="costDays"
+              size="small"
+              style="width: 104px"
+              @change="onCostDaysChange"
+            >
+              <el-option :value="1" label="今天" />
+              <el-option :value="7" label="近 7 天" />
+              <el-option :value="30" label="近 30 天" />
+            </el-select>
+          </div>
+
+          <el-empty
+            v-if="costBuckets.length === 0"
+            description="该区间还没有调用记录"
+            :image-size="60"
+          />
+          <div v-else class="cost-list">
+            <div v-for="b in costBuckets" :key="b.key" class="cost-item">
+              <span class="cost-label" :title="b.key">{{ costLabel(b) }}</span>
+              <span class="cost-bar">
+                <span
+                  class="cost-bar-fill"
+                  :class="{ 'is-calls': !useAmountBar }"
+                  :style="{ width: barWidth(b) }"
+                />
+              </span>
+              <span class="cost-amount">{{ formatCost(b.amount) }}</span>
+              <span class="cost-calls">
+                {{ b.calls }} 次<template v-if="b.failed">
+                  · {{ b.failed }} 失败</template
+                >
+              </span>
+            </div>
+          </div>
+        </el-collapse-item>
+      </el-collapse>
+    </section>
   </div>
 </template>
 
@@ -882,5 +1147,195 @@ function toggleCandidate(id: string): void {
   color: #646a73;
   padding-top: 4px;
   border-top: 1px solid #f0f1f2;
+}
+
+/* ────────────────── 运行看板 ────────────────── */
+
+.boards-panel {
+  /* 这一页没有通用的 .panel 类（左栏是 .catalog、右栏是 .form-panel），
+     所以看板要把容器样式写全 */
+  margin-top: 12px;
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.board-head .panel-title {
+  margin-bottom: 0;
+}
+
+.board-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2329;
+}
+
+.board-hint {
+  margin-left: 10px;
+  font-size: 11px;
+  color: #8f959e;
+  /* 窄屏时摘要可以先折行，不能把标题顶出去 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-error {
+  margin-bottom: 8px;
+}
+
+.board-empty {
+  padding: 12px;
+  font-size: 12px;
+  color: #8f959e;
+}
+
+/* ---- 健康看板 ---- */
+
+.health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.health-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid #eef0f3;
+  border-radius: 6px;
+  background: #fafbfc;
+}
+
+/* 异常项左侧描一道红边，扫一眼就能定位问题 */
+.health-item.is-bad {
+  border-color: #f5c2c0;
+  background: #fffafa;
+}
+
+.health-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.health-name {
+  font-size: 13px;
+  color: #1f2329;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.dot.ok {
+  background: #22a06b;
+}
+
+.dot.bad {
+  background: #d93026;
+}
+
+.health-stats {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: #8f959e;
+}
+
+.text-bad {
+  color: #d93026;
+}
+
+.muted {
+  color: #b6bcc4;
+}
+
+/* ---- 成本统计 ---- */
+
+.cost-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.cost-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cost-item {
+  display: grid;
+  /* 标签列定宽，条子吃剩余空间，金额和次数定宽右对齐 */
+  grid-template-columns: minmax(90px, 160px) 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.cost-label {
+  color: #1f2329;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cost-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: #f0f1f2;
+  overflow: hidden;
+}
+
+.cost-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: #2b5aed;
+  transition: width 0.2s;
+}
+
+/* 金额全为 0 时条宽代表调用次数，换个颜色避免被误读成「花了这么多钱」 */
+.cost-bar-fill.is-calls {
+  background: #b6c2d9;
+}
+
+.cost-amount {
+  min-width: 60px;
+  text-align: right;
+  color: #1f2329;
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-calls {
+  min-width: 84px;
+  text-align: right;
+  color: #8f959e;
 }
 </style>
