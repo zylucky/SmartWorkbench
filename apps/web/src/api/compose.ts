@@ -1,5 +1,10 @@
 import { get } from './client';
-import type { ComposeJob, RunStatus } from '@shuzi/contracts';
+import type {
+  ComposeJob,
+  PublishPlatform,
+  PublishRecord,
+  RunStatus,
+} from '@shuzi/contracts';
 
 /** 素材库场景 */
 export interface MaterialScene {
@@ -112,4 +117,42 @@ export async function cancelJob(runId: string): Promise<{ ok: boolean }> {
   return post(`/jobs/cancel/${runId}`);
 }
 
-export type { ComposeJob, RunStatus };
+/* ────────────────── 分发（C4） ────────────────── */
+
+/** 平台能力矩阵 */
+export interface PublishPlatformInfo {
+  platform: PublishPlatform;
+  label: string;
+  autoPublish: boolean;
+  credentialHint: string;
+  manualUrl?: string;
+}
+
+export async function fetchPublishPlatforms(): Promise<PublishPlatformInfo[]> {
+  return get<PublishPlatformInfo[]>('/compose/publish/platforms');
+}
+
+/** 发起发布。立即返回 pending 记录，实际发布在后台跑 */
+export async function publishJob(
+  renderJobId: string,
+  body: {
+    platforms: PublishPlatform[];
+    title: string;
+    description?: string;
+    tags?: string[];
+  },
+): Promise<{ records: PublishRecord[] }> {
+  const { post } = await import('./client');
+  return post(`/compose/jobs/${renderJobId}/publish`, body);
+}
+
+/** 查某个成片任务的发布记录 */
+export async function fetchPublishes(
+  renderJobId: string,
+): Promise<{ items: PublishRecord[] }> {
+  return get<{ items: PublishRecord[] }>(
+    `/compose/jobs/${renderJobId}/publishes`,
+  );
+}
+
+export type { ComposeJob, PublishPlatform, PublishRecord, RunStatus };

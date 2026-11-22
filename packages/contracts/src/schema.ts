@@ -457,6 +457,107 @@ export const estimateResultSchema = z.object({
 });
 export type EstimateResult = z.infer<typeof estimateResultSchema>;
 
+/* ────────────────────── 分发（C4） ────────────────────── */
+
+/**
+ * 支持的发布平台。
+ *
+ * ## 为什么有的平台只能「导出包」
+ *
+ * 视频号和小红书**没有面向开发者的公开投稿 API**（视频号助手只有 Web 端，
+ * 小红书开放平台不做内容发布）。B 站的开放平台也把稿件投递划进企业权限。
+ * 声称「一键自动发布全平台」的实现，八成是在用模拟点击这类脆弱手段。
+ *
+ * 所以这里如实分成两种模式：
+ * - `auto`   —— 调平台开放接口真实发布（抖音 / TikTok）
+ * - `export` —— 生成带文案的发布包，用户手动上传（视频号 / 小红书 / B站）
+ *
+ * 前端据 `autoPublish` 展示不同的操作路径，不假装都能自动发。
+ */
+export const PUBLISH_PLATFORMS = [
+  'douyin',
+  'tiktok',
+  'bilibili',
+  'xiaohongshu',
+  'shipinhao',
+] as const;
+export const publishPlatformSchema = z.enum(PUBLISH_PLATFORMS);
+export type PublishPlatform = z.infer<typeof publishPlatformSchema>;
+
+export const PUBLISH_PLATFORM_META: Record<
+  PublishPlatform,
+  {
+    label: string;
+    autoPublish: boolean;
+    /** 配置凭证时的说明 */
+    credentialHint: string;
+    /** 手动发布时的入口 */
+    manualUrl?: string;
+  }
+> = {
+  douyin: {
+    label: '抖音',
+    autoPublish: true,
+    credentialHint:
+      '抖音开放平台：client_key + access_token + open_id（需企业资质并申请视频发布权限）',
+  },
+  tiktok: {
+    label: 'TikTok',
+    autoPublish: true,
+    credentialHint: 'TikTok Content Posting API 的 access_token',
+  },
+  bilibili: {
+    label: 'B站',
+    autoPublish: false,
+    credentialHint: '开放平台稿件投递属企业权限，当前用导出包手动投稿',
+    manualUrl: 'https://member.bilibili.com/platform/upload/video/frame',
+  },
+  xiaohongshu: {
+    label: '小红书',
+    autoPublish: false,
+    credentialHint: '暂无公开投稿 API，当前用导出包手动发布',
+    manualUrl: 'https://creator.xiaohongshu.com/publish/publish',
+  },
+  shipinhao: {
+    label: '视频号',
+    autoPublish: false,
+    credentialHint: '暂无公开投稿 API，当前用导出包手动发布',
+    manualUrl: 'https://channels.weixin.qq.com/platform/post/create',
+  },
+};
+
+/** 发布请求 */
+export const publishRequestSchema = z.object({
+  platforms: z.array(publishPlatformSchema).min(1),
+  title: z.string().min(1).max(100),
+  description: z.string().default(''),
+  /** 话题标签，不带 # 前缀 */
+  tags: z.array(z.string()).default([]),
+});
+export type PublishRequest = z.infer<typeof publishRequestSchema>;
+
+/** 单条发布记录 */
+export const publishRecordSchema = z.object({
+  id: z.string(),
+  renderJobId: z.string(),
+  platform: publishPlatformSchema,
+  platformLabel: z.string(),
+  /** auto = 调接口真实发布；export = 生成发布包 */
+  mode: z.enum(['auto', 'export']),
+  status: runStatusSchema,
+  title: z.string(),
+  /** 平台侧的视频标识 */
+  platformVideoId: z.string().optional(),
+  /** 平台侧可访问链接 */
+  url: z.string().optional(),
+  /** 导出包路径（export 模式才有） */
+  exportPath: z.string().optional(),
+  errorMessage: z.string().optional(),
+  createdAt: z.string(),
+  finishedAt: z.string().optional(),
+});
+export type PublishRecord = z.infer<typeof publishRecordSchema>;
+
 /* ────────────────────────── 成片任务 ────────────────────────── */ /**
  * 成片任务（对应 render_jobs 表）。
  *

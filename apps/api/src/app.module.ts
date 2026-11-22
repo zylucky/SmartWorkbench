@@ -15,6 +15,7 @@ import { ProvidersModule } from './modules/providers/providers.module';
 import { EnvProviderBootstrap } from './modules/providers/env-provider.bootstrap';
 import { HealthModule } from './modules/health/health.module';
 import { ComposeModule } from './modules/compose/compose.module';
+import { PublishModule } from './modules/publish/publish.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 
 /**
@@ -55,6 +56,7 @@ import { JobsModule } from './modules/jobs/jobs.module';
     EventsModule,
     ProvidersModule,
     ComposeModule,
+    PublishModule,
     JobsModule,
   ],
   providers: [

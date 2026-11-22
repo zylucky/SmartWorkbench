@@ -495,3 +495,54 @@ test.describe('运行看板', () => {
     expect(overflow).toEqual([]);
   });
 });
+
+/**
+ * 一键分发（PRD 的 C4）。
+ *
+ * 关键产品约束要锁住：**不能假装所有平台都能自动发布**。
+ * 视频号 / 小红书 / B站 没有公开投稿 API，界面上必须明确标「导出包」，
+ * 否则用户点了「立即发布」等半天才发现根本发不出去。
+ */
+test.describe('分发弹窗', () => {
+  test('有已完成成片时可打开发布弹窗并标注平台模式', async ({ page }) => {
+    await page.goto('/compose', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.jobs-panel', { timeout: 15_000 });
+    await page.waitForTimeout(800);
+
+    const publishBtn = page.locator('.job-item button', { hasText: '发布' });
+    if ((await publishBtn.count()) === 0) {
+      // 库里没有已完成的成片 —— 这个用例依赖真实数据，跳过而不是假装通过
+      test.skip(true, '当前没有已完成的成片任务');
+      return;
+    }
+
+    await publishBtn.first().click();
+    const dialog = page.locator('.el-dialog', { hasText: '发布到平台' });
+    await expect(dialog).toBeVisible({ timeout: 8000 });
+
+    // 五个平台都要在
+    const platforms = page.locator('.pub-platform');
+    await expect(platforms).toHaveCount(5);
+
+    // 每个平台必须带模式标签（自动发布 / 导出包）
+    const tags = await page.locator('.pub-platform .el-tag').allTextContents();
+    expect(tags.length).toBe(5);
+    for (const t of tags) {
+      expect(['自动发布', '导出包']).toContain(t.trim());
+    }
+
+    // 视频号必须标成「导出包」—— 它确实没有公开投稿 API
+    const shipinhao = page.locator('.pub-platform', { hasText: '视频号' });
+    await expect(shipinhao.locator('.el-tag')).toHaveText('导出包');
+
+    // 弹窗内不能有横向溢出
+    const overflow = await page.evaluate(() => {
+      const el = document.querySelector('.el-dialog__body');
+      if (!el) return 'no body';
+      return el.scrollWidth > el.clientWidth + 2
+        ? `弹窗横向溢出 ${el.scrollWidth} > ${el.clientWidth}`
+        : '';
+    });
+    expect(overflow).toBe('');
+  });
+});

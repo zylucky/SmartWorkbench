@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { ElMessage } from 'element-plus';
 import {
   composeJobDownloadUrl,
   composeJobVideoUrl,
   fetchComposeJobs,
   fetchFfmpegStatus,
   fetchMaterialScenes,
+  fetchPublishes,
+  fetchPublishPlatforms,
   fetchQueueStats,
   matchMaterials,
+  publishJob,
   type FfmpegStatus,
   type MaterialScene,
+  type PublishPlatformInfo,
   type QueueStats,
 } from '@/api/compose';
 import { toastError } from '@/api/client';
@@ -22,6 +27,8 @@ import {
 import type {
   ComposeJob,
   ComposeJobStatusFilter,
+  PublishPlatform,
+  PublishRecord,
   RunStatus,
 } from '@shuzi/contracts';
 
@@ -77,11 +84,28 @@ const hasActiveJob = computed(() =>
   jobs.value.some((j) => j.status === 'pending' || j.status === 'running'),
 );
 
+/* ────────────────────── 分发 ────────────────────── */
+
+const publishVisible = ref(false);
+const publishTarget = ref<ComposeJob | null>(null);
+const platformInfos = ref<PublishPlatformInfo[]>([]);
+const publishForm = ref<{
+  platforms: PublishPlatform[];
+  title: string;
+  description: string;
+  tagsText: string;
+}>({ platforms: [], title: '', description: '', tagsText: '' });
+const publishRecords = ref<PublishRecord[]>([]);
+const publishing = ref(false);
+const publishLoading = ref(false);
+
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
 onMounted(async () => {
   await loadAll();
   await loadJobs();
+  // 平台矩阵只用来渲染弹窗里的勾选项，失败不影响主流程
+  platformInfos.value = await fetchPublishPlatforms().catch(() => []);
 });
 
 onUnmounted(() => {
@@ -148,6 +172,81 @@ function onJobPageChange(page: number): void {
 function onPlay(job: ComposeJob): void {
   playJob.value = job;
   playVisible.value = true;
+}
+
+async function onPublish(job: ComposeJob): Promise<void> {
+  publishTarget.value = job;
+  publishVisible.value = true;
+  publishing.value = false;
+  // 默认勾选支持自动发布的平台，其余的让用户按需勾
+  publishForm.value = {
+    platforms: platformInfos.value
+      .filter((p) => p.autoPublish)
+      .map((p) => p.platform),
+    title: job.title,
+    description: job.script ?? '',
+    tagsText: '',
+  };
+  await loadPublishRecords(job.id);
+}
+
+/** 拉发布记录。有 pending/running 时继续轮询 */
+async function loadPublishRecords(renderJobId?: string): Promise<void> {
+  const id = renderJobId ?? publishTarget.value?.id;
+  if (!id) return;
+  publishLoading.value = true;
+  try {
+    const res = await fetchPublishes(id);
+    publishRecords.value = res.items;
+    const active = res.items.some(
+      (r) => r.status === 'pending' || r.status === 'running',
+    );
+    if (active && publishVisible.value) {
+      setTimeout(() => void loadPublishRecords(id), 3000);
+    }
+  } catch (e) {
+    toastError(e);
+  } finally {
+    publishLoading.value = false;
+  }
+}
+
+/** 勾选/取消某个平台 */
+function onTogglePlatform(platform: PublishPlatform, checked: unknown): void {
+  const list = publishForm.value.platforms;
+  if (checked) {
+    if (!list.includes(platform)) list.push(platform);
+  } else {
+    publishForm.value.platforms = list.filter((p) => p !== platform);
+  }
+}
+
+/** 提交发布 */
+async function onSubmitPublish(): Promise<void> {
+  const job = publishTarget.value;
+  if (!job) return;
+  if (publishForm.value.platforms.length === 0) {
+    ElMessage.warning('请至少选择一个平台');
+    return;
+  }
+  publishing.value = true;
+  try {
+    await publishJob(job.id, {
+      platforms: publishForm.value.platforms,
+      title: publishForm.value.title.trim() || job.title,
+      description: publishForm.value.description,
+      tags: publishForm.value.tagsText
+        .split(/[,，\s]+/)
+        .map((t) => t.replace(/^#/, '').trim())
+        .filter(Boolean),
+    });
+    ElMessage.success('已提交发布任务');
+    await loadPublishRecords(job.id);
+  } catch (e) {
+    toastError(e);
+  } finally {
+    publishing.value = false;
+  }
 }
 
 function onDownload(job: ComposeJob): void {
@@ -361,6 +460,9 @@ async function onMatch(): Promise<void> {
                 <el-button size="small" plain @click="onDownload(job)">
                   下载
                 </el-button>
+                <el-button size="small" plain @click="onPublish(job)">
+                  发布
+                </el-button>
               </template>
               <span v-else-if="job.status === 'failed'" class="job-fail-hint">
                 见上方原因
@@ -408,6 +510,125 @@ async function onMatch(): Promise<void> {
           formatCost(playJob.cost)
         }}</span>
         <span>{{ formatRelativeTime(playJob.createdAt) }}</span>
+      </div>
+    </el-dialog>
+
+    <!-- 分发弹窗 -->
+    <el-dialog
+      v-model="publishVisible"
+      title="发布到平台"
+      width="620px"
+      append-to-body
+    >
+      <div class="pub-target">
+        成片：<strong>{{ publishTarget?.title }}</strong>
+      </div>
+
+      <el-form label-position="top" size="small" class="pub-form">
+        <el-form-item label="发布平台">
+          <div class="pub-platforms">
+            <label
+              v-for="p in platformInfos"
+              :key="p.platform"
+              class="pub-platform"
+              :class="{ active: publishForm.platforms.includes(p.platform) }"
+            >
+              <el-checkbox
+                :model-value="publishForm.platforms.includes(p.platform)"
+                @change="onTogglePlatform(p.platform, $event)"
+              />
+              <span class="pub-platform-name">{{ p.label }}</span>
+              <el-tag
+                size="small"
+                :type="p.autoPublish ? 'success' : 'info'"
+                effect="plain"
+              >
+                {{ p.autoPublish ? '自动发布' : '导出包' }}
+              </el-tag>
+            </label>
+          </div>
+          <div class="pub-hint">
+            标「导出包」的平台没有公开投稿 API，会生成含文案的发布包供手动上传
+          </div>
+        </el-form-item>
+
+        <el-form-item label="标题">
+          <el-input
+            v-model="publishForm.title"
+            maxlength="100"
+            show-word-limit
+          />
+        </el-form-item>
+
+        <el-form-item label="简介">
+          <el-input
+            v-model="publishForm.description"
+            type="textarea"
+            :rows="3"
+            placeholder="可选"
+          />
+        </el-form-item>
+
+        <el-form-item label="话题标签">
+          <el-input
+            v-model="publishForm.tagsText"
+            placeholder="用逗号或空格分隔，不带 #"
+          />
+        </el-form-item>
+      </el-form>
+
+      <div class="pub-actions">
+        <el-button
+          type="primary"
+          size="small"
+          :loading="publishing"
+          @click="onSubmitPublish"
+        >
+          发起发布
+        </el-button>
+        <el-button size="small" text @click="loadPublishRecords()">
+          刷新记录
+        </el-button>
+      </div>
+
+      <div v-loading="publishLoading" class="pub-records">
+        <div class="pub-records-title">发布记录</div>
+        <el-empty
+          v-if="publishRecords.length === 0 && !publishLoading"
+          description="还没有发布记录"
+          :image-size="50"
+        />
+        <div v-for="r in publishRecords" :key="r.id" class="pub-record">
+          <el-tag
+            :type="STATUS_TYPE[r.status]"
+            size="small"
+            :effect="r.status === 'success' ? 'plain' : 'dark'"
+          >
+            {{ STATUS_LABEL[r.status] }}
+          </el-tag>
+          <span class="pub-record-platform">{{ r.platformLabel }}</span>
+          <span class="pub-record-mode">{{
+            r.mode === 'auto' ? '自动发布' : '导出包'
+          }}</span>
+          <a
+            v-if="r.url"
+            class="pub-record-link"
+            :href="r.url"
+            target="_blank"
+            rel="noopener"
+            >查看作品</a
+          >
+          <span
+            v-if="r.exportPath"
+            class="pub-record-path"
+            :title="r.exportPath"
+          >
+            {{ r.exportPath }}
+          </span>
+          <span v-if="r.errorMessage" class="pub-record-error">
+            {{ r.errorMessage }}
+          </span>
+        </div>
       </div>
     </el-dialog>
   </div>
@@ -692,5 +913,126 @@ async function onMatch(): Promise<void> {
   margin-top: 8px;
   font-size: 12px;
   color: #8f959e;
+}
+
+/* ────────────────────── 分发弹窗 ────────────────────── */
+
+.pub-target {
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: #646a73;
+  padding: 8px 10px;
+  background: #f7f8fa;
+  border-radius: 6px;
+  /* 长标题不能把弹窗撑开 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pub-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pub-platform {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid #e5e6eb;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+  /* 复选框自己处理点击，label 只负责容器样式 */
+  user-select: none;
+}
+
+.pub-platform.active {
+  border-color: #2b5aed;
+  background: #f2f6ff;
+}
+
+.pub-platform-name {
+  font-size: 12px;
+  color: #1f2329;
+}
+
+.pub-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #8f959e;
+}
+
+.pub-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+
+.pub-records {
+  border-top: 1px solid #f0f1f2;
+  padding-top: 10px;
+  /* 记录多时给个上限，不要把弹窗撑出屏幕 */
+  max-height: 220px;
+  overflow-y: auto;
+  min-height: 60px;
+}
+
+.pub-records-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: #1f2329;
+  margin-bottom: 8px;
+}
+
+.pub-record {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #fafbfc;
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+.pub-record-platform {
+  color: #1f2329;
+  font-weight: 500;
+}
+
+.pub-record-mode {
+  color: #8f959e;
+}
+
+.pub-record-link {
+  color: #2b5aed;
+}
+
+.pub-record-path {
+  color: #8f959e;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.pub-record-error {
+  color: #d93026;
+  /* 错误可能很长，限制两行 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+  width: 100%;
 }
 </style>
