@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { OrchestratorService } from '../generation/orchestrator.service';
 import { getPipeline } from '../generation/pipelines';
 import { EventsService } from '../events/events.service';
+import { RenderJobStore } from './render-job.store';
 
 /**
  * 渲染队列 —— BullMQ Worker。
@@ -46,6 +47,7 @@ export class RenderQueueService {
     config: ConfigService,
     private readonly orchestrator: OrchestratorService,
     private readonly events: EventsService,
+    private readonly jobStore: RenderJobStore,
   ) {
     const redisUrl = config.get<string>('REDIS_URL') ?? '';
     const concurrency = Number(
@@ -107,14 +109,41 @@ export class RenderQueueService {
     );
 
     this.worker.on('failed', (job, err) => {
+      // UnrecoverableError 表示「重试也没用」（没配 Key、参数非法等），
+      // BullMQ 收到它就不会再重试 —— 所以它**本身就是终态**。
+      //
+      // 早期只按 `attemptsMade >= attempts` 判断，于是这类错误被误判成
+      // 「还会重试」，终态永远不上报：任务卡在 running，队列统计里却已经 failed。
+      // 用户看到「执行中…」转圈停不下来，数据库里也一直是 running。
+      const unrecoverable =
+        err instanceof UnrecoverableError ||
+        (err as { name?: string } | undefined)?.name === 'UnrecoverableError';
+
       const isFinalAttempt =
-        !job || job.attemptsMade >= (job.opts.attempts ?? 1);
+        unrecoverable || !job || job.attemptsMade >= (job.opts.attempts ?? 1);
+
       this.logger.error(
-        `任务 ${job?.id} 失败 (第 ${job?.attemptsMade} 次): ${err.message}`,
+        `任务 ${job?.id} 失败 (第 ${job?.attemptsMade} 次${
+          unrecoverable ? '，不可恢复' : ''
+        }): ${err.message}`,
       );
+
       // 只在**最后一次**尝试失败时上报终态。
       // 中间失败会重试，提前上报会让前端以为任务已经结束。
       if (job && isFinalAttempt) {
+        // 区分配置类错误与上游故障 —— 前者用户改配置就能解决，
+        // 后者只能等。混在一起会给出误导性的提示。
+        const code = /\[CONFIG_MISSING\]|未配置|凭据/i.test(err.message)
+          ? ('CONFIG_MISSING' as const)
+          : ('UPSTREAM_ERROR' as const);
+
+        // 落库失败终态 —— 与 SSE 上报同时进行：
+        // SSE 只管「正在看的这个人」，落库管「以后回来看的人」。
+        void this.jobStore.markFailed(job.data.runId, {
+          message: err.message,
+          code,
+        });
+
         this.events.publish({
           type: 'run.finished',
           runId: job.data.runId,
@@ -125,7 +154,7 @@ export class RenderQueueService {
             steps: [],
             startedAt: new Date().toISOString(),
             error: {
-              code: 'UPSTREAM_ERROR',
+              code,
               message: err.message,
             },
           },
@@ -160,6 +189,17 @@ export class RenderQueueService {
       jobId: `render-${payload.runId}`,
     });
     this.logger.log(`任务已入队: ${job.id} (pipeline=${payload.pipelineId})`);
+
+    // 落库 pending 记录。
+    // 放在入队成功之后 —— 入队失败就不该留下一条永远 pending 的脏记录。
+    const pipeline = getPipeline(payload.pipelineId);
+    await this.jobStore.create({
+      runId: payload.runId,
+      userId: payload.userId,
+      pipelineId: payload.pipelineId,
+      pipelineLabel: pipeline?.label ?? payload.pipelineId,
+      params: payload.params,
+    });
 
     this.events.publish({
       type: 'run.started',
@@ -219,7 +259,11 @@ export class RenderQueueService {
       throw new Error(`未知管线: ${pipelineId}`);
     }
 
+    // 标记开始。用 attemptsMade + 1 记录「第几次尝试」
+    await this.jobStore.markRunning(runId, (job.attemptsMade ?? 0) + 1);
+
     const startedAt = new Date().toISOString();
+    const startedMs = Date.now();
     const stepProgress = pipeline.steps.map((s) => ({
       id: s.id,
       label: s.label,
@@ -269,6 +313,21 @@ export class RenderQueueService {
       this.events.publish({ type: 'step.progress', runId, step: s });
     }
 
+    // 落库成功终态。
+    // 从各步产物里抽出前端要展示的字段 —— 不同的 Provider 返回结构不一样，
+    // 这里做一层宽松提取，而不是要求每个 Provider 都返回统一形状。
+    const extracted = extractArtifacts(result);
+    const durationMs = Date.now() - startedMs;
+    await this.jobStore.markSucceeded(runId, {
+      outputPath: extracted.outputPath,
+      coverPath: extracted.coverPath,
+      durationSec: extracted.durationSec,
+      script: extracted.script,
+      cost: result.totalEstimatedCost.amount,
+      steps: finalSteps,
+      durationMs,
+    });
+
     this.events.publish({
       type: 'run.finished',
       runId,
@@ -277,8 +336,7 @@ export class RenderQueueService {
         pipelineId,
         status: 'success',
         steps: finalSteps,
-        outputUrl:
-          typeof result.output === 'string' ? result.output : undefined,
+        outputUrl: extracted.outputPath,
         cost: result.totalEstimatedCost.amount,
         startedAt,
         finishedAt: new Date().toISOString(),
@@ -288,11 +346,90 @@ export class RenderQueueService {
     return result;
   }
 
+  /**
+   * 启动时把上次进程遗留的 pending/running 任务判为失败。
+   *
+   * 不做的话这些任务会永远显示「执行中」—— 见 `failOrphanJobs` 的注释。
+   * 放在 onModuleInit 而不是构造函数：构造函数里跑异步写库会让启动时序难预测。
+   */
+  async onModuleInit(): Promise<void> {
+    await this.jobStore.failOrphanJobs();
+  }
+
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
     await this.queue?.close();
     await this.redis?.quit();
   }
+}
+
+/**
+ * 从管线结果里抽出前端要展示的产物字段。
+ *
+ * 为什么做「宽松提取」而不是强类型：
+ * 最后一个步骤可能是 `video.compose`（返回 outputPath/duration），
+ * 也可能是 `video.generate`（返回 url/taskId），各家字段名不一样。
+ * 与其要求所有 Provider 返回统一形状（改动面大且不现实），
+ * 不如在这里兼容常见命名 —— 取不到就是 undefined，前端按缺失处理。
+ */
+function extractArtifacts(result: {
+  output: unknown;
+  steps: Array<{ stepId: string; capability: string; output: unknown }>;
+}): {
+  outputPath?: string;
+  coverPath?: string;
+  durationSec?: number;
+  script?: string;
+} {
+  const asObj = (v: unknown): Record<string, unknown> =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : {};
+
+  // 最终产物：可能是对象，也可能直接是路径字符串
+  const final =
+    typeof result.output === 'string'
+      ? { outputPath: result.output }
+      : asObj(result.output);
+
+  const outputPath =
+    str(final['outputPath']) ||
+    str(final['videoUrl']) ||
+    str(final['url']) ||
+    str(final['path']) ||
+    undefined;
+
+  const durationSec = num(final['duration']) ?? num(final['durationSec']);
+
+  // 文案：优先 script 步骤 / llm.chat 能力，其余步骤作为兜底
+  let script = '';
+  for (const step of result.steps) {
+    const o = asObj(step.output);
+    const candidate = str(o['text']) || str(o['script']) || str(o['content']);
+    if (!candidate) continue;
+    const isScriptStep =
+      step.stepId === 'script' || step.capability === 'llm.chat';
+    if (isScriptStep) {
+      script = candidate;
+      break;
+    }
+    if (!script) script = candidate;
+  }
+
+  return {
+    outputPath,
+    durationSec,
+    script: script || undefined,
+    coverPath: str(final['coverPath']) || undefined,
+  };
+}
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : '';
+}
+
+function num(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 }
 
 /**

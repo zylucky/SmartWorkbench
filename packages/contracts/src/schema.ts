@@ -459,18 +459,55 @@ export type EstimateResult = z.infer<typeof estimateResultSchema>;
 
 /* ────────────────────────── 成片任务 ────────────────────────── */
 
+/**
+ * 成片任务（对应 render_jobs 表）。
+ *
+ * 字段映射说明：
+ * - `title` / `pipelineId` / `script` 来自 `input` JSON
+ * - `videoUrl` / `durationSec` / `coverUrl` / `steps` / `cost` 来自 `output` JSON
+ * - 原始表结构保持精简（只存 Json），避免每加一个展示字段就改表
+ */
 export const composeJobSchema = z.object({
   id: z.string(),
   title: z.string(),
   status: runStatusSchema,
+  /** 成片时长（秒），来自 ffprobe 探测 */
   durationSec: z.number().optional(),
   coverUrl: z.string().optional(),
   videoUrl: z.string().optional(),
+  /** 实际产生的费用（元） */
   cost: z.number().optional(),
   pipelineId: z.string().optional(),
+  /** 文案正文（详情页展示 + 打包下载用） */
+  script: z.string().optional(),
+  /** 失败原因（人可读） */
+  errorMessage: z.string().optional(),
+  /** 错误码，便于前端区分「配置缺失」与「上游故障」 */
+  errorCode: z.string().optional(),
+  /** 各步骤执行明细 */
+  steps: z.array(stepProgressSchema).default([]),
+  /** 重试次数 */
+  attempts: z.number().int().default(0),
+  startedAt: z.string().optional(),
+  finishedAt: z.string().optional(),
+  /** 总耗时（毫秒），后端算好省得前端再算 */
+  durationMs: z.number().int().optional(),
   createdAt: z.string(),
 });
 export type ComposeJob = z.infer<typeof composeJobSchema>;
+
+/** 成片任务列表查询 */
+export const COMPOSE_JOB_STATUS_FILTERS = [
+  'all',
+  'pending',
+  'running',
+  'success',
+  'failed',
+] as const;
+export const composeJobStatusFilterSchema = z.enum(COMPOSE_JOB_STATUS_FILTERS);
+export type ComposeJobStatusFilter = z.infer<
+  typeof composeJobStatusFilterSchema
+>;
 
 /* ────────────────────────── SSE 事件 ────────────────────────── */
 

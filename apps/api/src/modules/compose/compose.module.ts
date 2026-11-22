@@ -8,6 +8,7 @@ import { SeedMaterialsService } from './seed-materials.service';
 import { LocalComposeSettings } from './local-settings.service';
 import { ComposeProvider } from './providers/compose.provider';
 import { ProviderRegistry } from '../../providers/provider.registry';
+import { JobsModule } from '../jobs/jobs.module';
 
 /**
  * 解析素材库根目录。
@@ -40,7 +41,7 @@ function resolveMaterialRoot(configured?: string): string {
  * 素材库与工作目录都从环境变量读，方便部署时调整。
  */
 @Module({
-  imports: [ConfigModule],
+  imports: [ConfigModule, JobsModule],
   controllers: [ComposeController],
   providers: [
     {

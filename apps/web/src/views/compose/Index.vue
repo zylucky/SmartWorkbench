@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
+  composeJobDownloadUrl,
+  composeJobVideoUrl,
+  fetchComposeJobs,
   fetchFfmpegStatus,
   fetchMaterialScenes,
   fetchQueueStats,
@@ -10,13 +13,23 @@ import {
   type QueueStats,
 } from '@/api/compose';
 import { toastError } from '@/api/client';
-import { formatCount } from '@/utils/format';
+import {
+  formatCost,
+  formatCount,
+  formatDuration,
+  formatRelativeTime,
+} from '@/utils/format';
+import type {
+  ComposeJob,
+  ComposeJobStatusFilter,
+  RunStatus,
+} from '@shuzi/contracts';
 
 /**
  * 成片 —— 合成环境状态 + 素材库 + 队列状态 + 任务列表。
  *
- * 当前任务列表是占位（RenderJob 表尚未接 UI），
- * 但环境自检、素材检索、队列状态都是真实接口。
+ * 任务列表读 `render_jobs` 表，与「一站式生成」跑到队列里的是同一份记录，
+ * 所以生成完回到这一页就能看到产物。
  */
 const ffmpeg = ref<FfmpegStatus | null>(null);
 const scenes = ref<MaterialScene[]>([]);
@@ -30,8 +43,49 @@ const matchResult = ref<Awaited<ReturnType<typeof matchMaterials>> | null>(
 );
 const matching = ref(false);
 
+/* ────────────────────── 任务列表 ────────────────────── */
+
+const jobs = ref<ComposeJob[]>([]);
+const jobTotal = ref(0);
+const jobPage = ref(1);
+const jobPageSize = ref(8);
+const jobStatus = ref<ComposeJobStatusFilter>('all');
+const jobsLoading = ref(false);
+
+const playJob = ref<ComposeJob | null>(null);
+const playVisible = ref(false);
+
+const STATUS_LABEL: Record<RunStatus, string> = {
+  pending: '排队中',
+  running: '执行中',
+  success: '已完成',
+  failed: '失败',
+};
+
+const STATUS_TYPE: Record<
+  RunStatus,
+  'info' | 'warning' | 'success' | 'danger'
+> = {
+  pending: 'info',
+  running: 'warning',
+  success: 'success',
+  failed: 'danger',
+};
+
+/** 有任务在跑时开轮询，全部结束就停 —— 不能一直空转 */
+const hasActiveJob = computed(() =>
+  jobs.value.some((j) => j.status === 'pending' || j.status === 'running'),
+);
+
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+
 onMounted(async () => {
   await loadAll();
+  await loadJobs();
+});
+
+onUnmounted(() => {
+  if (pollTimer) clearTimeout(pollTimer);
 });
 
 async function loadAll(): Promise<void> {
@@ -51,6 +105,54 @@ async function loadAll(): Promise<void> {
   } finally {
     loading.value = false;
   }
+}
+
+async function loadJobs(): Promise<void> {
+  jobsLoading.value = true;
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = undefined;
+  }
+  try {
+    const res = await fetchComposeJobs({
+      status: jobStatus.value,
+      page: jobPage.value,
+      pageSize: jobPageSize.value,
+    });
+    jobs.value = res.items;
+    jobTotal.value = res.pagination.total;
+
+    // 还有在跑的任务 → 3 秒后再拉一次，让状态自动往前走
+    if (hasActiveJob.value) {
+      pollTimer = setTimeout(() => void loadJobs(), 3000);
+    }
+  } catch (e) {
+    toastError(e);
+    jobs.value = [];
+    jobTotal.value = 0;
+  } finally {
+    jobsLoading.value = false;
+  }
+}
+
+function onJobStatusChange(): void {
+  jobPage.value = 1;
+  void loadJobs();
+}
+
+function onJobPageChange(page: number): void {
+  jobPage.value = page;
+  void loadJobs();
+}
+
+function onPlay(job: ComposeJob): void {
+  playJob.value = job;
+  playVisible.value = true;
+}
+
+function onDownload(job: ComposeJob): void {
+  // 让浏览器自己处理 Content-Disposition，文件名由后端给（含任务标题）
+  window.open(composeJobDownloadUrl(job.id), '_blank');
 }
 
 async function onMatch(): Promise<void> {
@@ -187,14 +289,127 @@ async function onMatch(): Promise<void> {
       </section>
 
       <!-- 任务列表 -->
-      <section class="panel">
-        <div class="panel-title">成片任务</div>
-        <el-empty
-          description="暂无成片任务。到「一站式生成」跑一条管线试试。"
-          :image-size="80"
+      <section class="panel jobs-panel">
+        <div class="panel-head">
+          <div class="panel-title">成片任务</div>
+          <div class="panel-actions">
+            <el-radio-group
+              v-model="jobStatus"
+              size="small"
+              @change="onJobStatusChange"
+            >
+              <el-radio-button value="all">全部</el-radio-button>
+              <el-radio-button value="success">已完成</el-radio-button>
+              <el-radio-button value="running">执行中</el-radio-button>
+              <el-radio-button value="failed">失败</el-radio-button>
+            </el-radio-group>
+            <el-button size="small" text @click="loadJobs">刷新</el-button>
+          </div>
+        </div>
+
+        <div v-loading="jobsLoading" class="job-list">
+          <el-empty
+            v-if="!jobsLoading && jobs.length === 0"
+            description="暂无成片任务。到「一站式生成」跑一条管线试试。"
+            :image-size="80"
+          />
+
+          <div v-for="job in jobs" :key="job.id" class="job-item">
+            <div class="job-main">
+              <div class="job-title-row">
+                <el-tag
+                  :type="STATUS_TYPE[job.status]"
+                  size="small"
+                  :effect="job.status === 'success' ? 'plain' : 'dark'"
+                >
+                  {{ STATUS_LABEL[job.status] }}
+                </el-tag>
+                <span class="job-title" :title="job.title">{{
+                  job.title
+                }}</span>
+              </div>
+              <div class="job-meta">
+                <span v-if="job.durationSec">
+                  时长 {{ job.durationSec.toFixed(1) }}s
+                </span>
+                <span v-if="job.durationMs">
+                  耗时 {{ formatDuration(job.durationMs) }}
+                </span>
+                <span v-if="job.cost !== undefined">{{
+                  formatCost(job.cost)
+                }}</span>
+                <span>{{ formatRelativeTime(job.createdAt) }}</span>
+                <span v-if="job.attempts > 1"
+                  >第 {{ job.attempts }} 次尝试</span
+                >
+              </div>
+              <div v-if="job.errorMessage" class="job-error">
+                {{ job.errorMessage }}
+              </div>
+            </div>
+
+            <div class="job-actions">
+              <template v-if="job.status === 'success'">
+                <el-button
+                  size="small"
+                  type="primary"
+                  plain
+                  @click="onPlay(job)"
+                >
+                  播放
+                </el-button>
+                <el-button size="small" plain @click="onDownload(job)">
+                  下载
+                </el-button>
+              </template>
+              <span v-else-if="job.status === 'failed'" class="job-fail-hint">
+                见上方原因
+              </span>
+              <span v-else class="job-wait-hint">处理中…</span>
+            </div>
+          </div>
+        </div>
+
+        <el-pagination
+          v-if="jobTotal > jobPageSize"
+          class="job-pager"
+          layout="prev, pager, next"
+          :current-page="jobPage"
+          :page-size="jobPageSize"
+          :total="jobTotal"
+          small
+          background
+          @current-change="onJobPageChange"
         />
       </section>
     </div>
+
+    <!-- 播放弹窗。destroy-on-close 保证关闭即停止加载，不留后台播放 -->
+    <el-dialog
+      v-model="playVisible"
+      :title="playJob?.title ?? '成片预览'"
+      width="560px"
+      destroy-on-close
+      append-to-body
+    >
+      <video
+        v-if="playJob"
+        class="job-player"
+        :src="composeJobVideoUrl(playJob.id)"
+        controls
+        autoplay
+        playsinline
+      />
+      <div v-if="playJob" class="player-meta">
+        <span v-if="playJob.durationSec"
+          >时长 {{ playJob.durationSec.toFixed(1) }}s</span
+        >
+        <span v-if="playJob.cost !== undefined">{{
+          formatCost(playJob.cost)
+        }}</span>
+        <span>{{ formatRelativeTime(playJob.createdAt) }}</span>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -349,6 +564,133 @@ async function onMatch(): Promise<void> {
 
 .ffmpeg-note {
   margin-top: 2px;
+  color: #8f959e;
+}
+
+/* ────────────────────── 成片任务 ────────────────────── */
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  /* 筛选条窄屏会挤，允许换行但保持两端对齐 */
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.panel-head .panel-title {
+  margin-bottom: 0;
+}
+
+.panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.job-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* 加载态要有最小高度，否则 v-loading 的遮罩会塌成一条线 */
+  min-height: 120px;
+}
+
+.job-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #eef0f3;
+  border-radius: 6px;
+  background: #fafbfc;
+  transition: border-color 0.15s;
+}
+
+.job-item:hover {
+  border-color: #d6dae0;
+}
+
+.job-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.job-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.job-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2329;
+  /* 单行省略：标题可能很长，不能把布局撑破 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #8f959e;
+}
+
+.job-error {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #d93026;
+  /* 错误信息可能很长，限制两行避免撑高 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+
+.job-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.job-fail-hint,
+.job-wait-hint {
+  font-size: 11px;
+  color: #8f959e;
+  white-space: nowrap;
+}
+
+.job-pager {
+  margin-top: 10px;
+  justify-content: flex-end;
+}
+
+.job-player {
+  width: 100%;
+  max-height: 60vh;
+  border-radius: 6px;
+  background: #000;
+  display: block;
+}
+
+.player-meta {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12px;
   color: #8f959e;
 }
 </style>

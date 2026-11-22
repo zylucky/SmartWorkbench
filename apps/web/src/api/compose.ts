@@ -34,9 +34,44 @@ export interface QueueStats {
   concurrency?: number;
 }
 
+/** 成片任务列表（分页） */
+export interface ComposeJobList {
+  items: ComposeJob[];
+  pagination: { page: number; pageSize: number; total: number };
+}
+
 /** FFmpeg 是否可用 */
 export async function fetchFfmpegStatus(): Promise<FfmpegStatus> {
   return get<FfmpegStatus>('/compose/ffmpeg/status');
+}
+
+/** 成片任务列表 */
+export async function fetchComposeJobs(query: {
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<ComposeJobList> {
+  return get<ComposeJobList>('/compose/jobs', { params: query });
+}
+
+/** 成片任务详情 */
+export async function fetchComposeJob(id: string): Promise<ComposeJob> {
+  return get<ComposeJob>(`/compose/jobs/${id}`);
+}
+
+/**
+ * 播放地址。
+ *
+ * 不能直接用任务里的 `videoUrl` —— 那是服务端的本地路径，浏览器访问不到。
+ * 走 `/compose/jobs/:id/video` 由后端做受控的文件流（支持 Range，能拖进度）。
+ */
+export function composeJobVideoUrl(id: string): string {
+  return `/api/v1/compose/jobs/${id}/video`;
+}
+
+/** 打包下载地址（原片 + 文案 + 任务信息） */
+export function composeJobDownloadUrl(id: string): string {
+  return `/api/v1/compose/jobs/${id}/download`;
 }
 
 /** 素材库场景列表 */

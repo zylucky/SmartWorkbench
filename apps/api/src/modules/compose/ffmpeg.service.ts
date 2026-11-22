@@ -92,15 +92,28 @@ export class FfmpegService {
   private readonly threads: number;
 
   constructor(config: FfmpegConfig = {}) {
+    // 空字符串一律视为「未指定」。
+    //
+    // 这个细节很容易踩：.env 里写 `COMPOSE_WORK_DIR=`（留空）时，
+    // config.get() 拿到的是空字符串而不是 undefined，
+    // 用 `??` 判断会让默认值失效 —— workDir 变成 ''，
+    // 于是所有产物路径都拼成 `/out-xxx.mp4` 直接写到根目录，
+    // 而且产物路径校验（必须在工作目录内）也会全部判失败。
+    const pick = (v?: string): string | undefined => {
+      const t = v?.trim();
+      return t ? t : undefined;
+    };
+
     // 路径探测顺序：显式配置 → npm 静态包 → 系统 PATH → 常见安装目录
-    // 空字符串视为「未指定」，继续往下探测
-    const explicitBin = config.binPath || process.env.FFMPEG_PATH;
-    const explicitProbe = config.probePath || process.env.FFPROBE_PATH;
+    const explicitBin =
+      pick(config.binPath) || pick(process.env['FFMPEG_PATH']);
+    const explicitProbe =
+      pick(config.probePath) || pick(process.env['FFPROBE_PATH']);
 
     this.binPath = explicitBin || resolveFfmpegPath() || 'ffmpeg';
     this.probePath = explicitProbe || resolveFfprobePath() || 'ffprobe';
-    this.workDir = config.workDir ?? join(tmpdir(), 'shuzi-compose');
-    this.videoCodec = config.videoCodec ?? 'libx264';
+    this.workDir = pick(config.workDir) ?? join(tmpdir(), 'shuzi-compose');
+    this.videoCodec = pick(config.videoCodec) ?? 'libx264';
     this.threads = config.threads ?? 2;
   }
 

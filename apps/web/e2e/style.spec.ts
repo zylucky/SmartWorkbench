@@ -371,3 +371,65 @@ test.describe('一站式生成页', () => {
     expect(after).not.toBe(before);
   });
 });
+
+/**
+ * 成片任务列表（对应 PRD 的 C1/C2/C3）。
+ *
+ * 断言不依赖数据库里有没有任务 —— CI 里库是空的，
+ * 靠固定数据做断言会让测试环境耦合。这里验证的是：
+ * 列表容器存在、筛选可用、有任务时结构正确、无布局溢出。
+ */
+test.describe('成片任务列表', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/compose', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.jobs-panel', { timeout: 15_000 });
+  });
+
+  test('任务面板与状态筛选渲染', async ({ page }) => {
+    await expect(page.locator('.jobs-panel')).toBeVisible();
+    // 四个状态筛选：全部 / 已完成 / 执行中 / 失败
+    const filters = page.locator('.jobs-panel .el-radio-button');
+    await expect(filters).toHaveCount(4);
+    // 列表容器必须有最小高度，否则空态时 v-loading 遮罩会塌成一条线
+    const minHeight = await page
+      .locator('.job-list')
+      .evaluate((el) => getComputedStyle(el).minHeight);
+    expect(minHeight).not.toBe('0px');
+  });
+
+  test('切换筛选不报错且保持布局', async ({ page }) => {
+    await page
+      .locator('.jobs-panel .el-radio-button', { hasText: '失败' })
+      .click();
+    await page.waitForTimeout(600);
+    await expect(page.locator('.jobs-panel')).toBeVisible();
+    // 切换后不能出现横向溢出
+    const overflow = await detectHorizontalOverflow(page);
+    expect(overflow).toEqual([]);
+  });
+
+  test('任务条目结构完整（有数据时）', async ({ page }) => {
+    const items = page.locator('.job-item');
+    const count = await items.count();
+    if (count === 0) {
+      // 空库时验证空态提示，避免「什么都没渲染」也算通过
+      await expect(page.locator('.jobs-panel .el-empty')).toBeVisible();
+      return;
+    }
+
+    const first = items.first();
+    await expect(first.locator('.el-tag')).toBeVisible();
+    await expect(first.locator('.job-title')).toBeVisible();
+
+    // 标题必须单行省略，不能被长标题撑破布局
+    const titleOverflow = await first.locator('.job-title').evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        hidden: style.overflow,
+        wrap: style.whiteSpace,
+      };
+    });
+    expect(titleOverflow.hidden).toBe('hidden');
+    expect(titleOverflow.wrap).toBe('nowrap');
+  });
+});
