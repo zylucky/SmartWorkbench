@@ -181,6 +181,16 @@ pnpm install    # prepare 钩子会自动配好：husky 钩子路径 / git sync 
 给 GitHub 远端配上 —— 国内直连 GitHub 经常超时，走代理就稳。
 **探测不到代理时不会配**（配了反而每次推送都立刻失败），此时 GitHub 走直连。
 
+> **推送报 `CONNECT tunnel failed` / `schannel: server closed abruptly`？**
+> 多半是 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量指向了一个已失效的代理。
+> 临时绕过：
+>
+> ```bash
+> env -u https_proxy -u HTTPS_PROXY -u http_proxy -u HTTP_PROXY git push github main
+> ```
+>
+> 长期解决：关掉失效的代理软件，或改 `scripts/setup-git.mjs` 的探测端口。
+
 配置脚本做的五件事：
 
 | #   | 配置                      | 作用                                                                                            |
