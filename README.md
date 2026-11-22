@@ -42,9 +42,39 @@ pnpm dev
 
 ## 代码仓库
 
-- 远端：<https://gitee.com/zylucky/smart-workbench.git>
-- 主分支：`main`
-- 分支约定：`feature/**` 新功能 · `fix/**` 缺陷修复
+**双远端同步** —— Gitee 与 GitHub 保持同一份代码：
+
+| 远端名   | 地址                                            | 用途                     |
+| -------- | ----------------------------------------------- | ------------------------ |
+| `origin` | <https://gitee.com/zylucky/smart-workbench.git> | 国内访问快，日常开发主用 |
+| `github` | <https://github.com/zylucky/SmartWorkbench.git> | GitHub Actions 自动跑 CI |
+
+主分支 `main`，分支约定：`feature/**` 新功能 · `fix/**` 缺陷修复。
+
+### 一次提交到两个远端
+
+```bash
+pnpm push:all      # 推 main 到 Gitee + GitHub
+pnpm push:both     # 推全部分支到 Gitee + GitHub
+```
+
+仓库已设 `push.default=matching`，并给**两个 remote 都**配了
+`refs/heads/*:refs/heads/*` 的 push refspec，所以直接 `git push` 也会同时推到两处。
+
+> ⚠️ 只设 `push.default=matching` 是不够的 —— Git 会优先推当前分支的 upstream
+> （`branch.main.remote`），另一个远端就被静默跳过了。
+> **两个 remote 的 refspec 都要配**，这是双远端同步最容易踩的坑。
+
+想确认状态：
+
+```bash
+pnpm remote:list   # 看两个远端
+pnpm remote:sync   # 拉取两个远端的最新状态
+git log --oneline --graph --all
+```
+
+> **两边内容永远一致** —— 任何一个远端出问题（网络、限流、误删）都能从另一个恢复：
+> `git push origin main --force` 即可用 Gitee 的版本覆盖 GitHub，反之亦然。
 
 ### 模块索引
 
