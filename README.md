@@ -53,17 +53,44 @@ pnpm dev
 
 ### 一次提交到两个远端
 
+**一次推两个远端**，三种方式，任选：
+
 ```bash
-pnpm push:all      # 推 main 到 Gitee + GitHub
-pnpm push:both     # 推全部分支到 Gitee + GitHub
+pnpm push:all      # 脚本：显式推 origin 再推 github
+git sync           # 别名：同上（clone 后跑一次 pnpm install 自动注册）
+git push origin main github main   # 原生命令：一次指定两个 remote
 ```
 
-仓库已设 `push.default=matching`，并给**两个 remote 都**配了
-`refs/heads/*:refs/heads/*` 的 push refspec，所以直接 `git push` 也会同时推到两处。
+> ⚠️ **别指望裸 `git push` 或 `push.default=matching` 能搞定这件事。**
+> `matching` 的语义是「对每个远端推匹配其 refspec 的分支」，但当当前分支设了 upstream
+> （`branch.main.remote`）时，Git 会**优先走 upstream 那一个**，另一个远端被静默跳过 ——
+> 推完看输出一切正常，实际另一边根本没收到。这是双远端同步最容易踩的坑。
+>
+> 试过用 pre-push / post-push 钩子自动补推，都有副作用：
+> pre-push 会在推送开始前改变远端状态，导致原推送带着过期的 ref 期望值去锁分支，
+> 必然报 `cannot lock ref` / `incorrect old value provided`；
+> post-push 则需要自己造 husky 不内置的 shim，clone 后还得重新生成。
+> **显式推两个 remote 是唯一没有歧义的做法。**
 
-> ⚠️ 只设 `push.default=matching` 是不够的 —— Git 会优先推当前分支的 upstream
-> （`branch.main.remote`），另一个远端就被静默跳过了。
-> **两个 remote 的 refspec 都要配**，这是双远端同步最容易踩的坑。
+### 新人 clone 后的初始化
+
+```bash
+pnpm install    # prepare 钩子会自动配好：husky 钩子路径 / git sync 别名 / 两端 refspec / GitHub 代理
+```
+
+`scripts/setup-git.mjs` 还会探测本地代理端口（Clash / Mihomo 常用的 7897 等），
+给 GitHub 远端配上 —— 国内直连 GitHub 经常超时，走代理就稳。
+
+配置脚本做的四件事：
+
+| #   | 配置                      | 作用                                                |
+| --- | ------------------------- | --------------------------------------------------- |
+| 1   | `core.hooksPath = .husky` | 不设的话提交钩子根本不执行（`pre-commit` 形同虚设） |
+| 2   | `alias.sync`              | `git sync` 一次推两个远端                           |
+| 3   | 两端 `push refspec`       | 让 `matching` 模式能把分支推到每个远端              |
+| 4   | `remote.github.proxy`     | 探测本地代理端口，给 GitHub 走代理                  |
+
+原来的显式脚本：
 
 想确认状态：
 

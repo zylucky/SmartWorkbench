@@ -29,7 +29,7 @@
     "db:migrate": "pnpm --filter @shuzi/api prisma:migrate",
     "db:studio": "pnpm --filter @shuzi/api prisma:studio",
     "db:seed": "pnpm --filter @shuzi/api prisma:seed",
-    "prepare": "husky || true",
+    "prepare": "husky && node scripts/setup-git.mjs",
     "push:all": "git push origin main && git push github main",
     "push:both": "git push --all origin && git push --all github",
     "remote:list": "git remote -v",
