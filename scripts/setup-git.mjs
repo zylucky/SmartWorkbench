@@ -86,13 +86,24 @@ async function main() {
   git(['config', 'push.default', 'matching']);
   console.log('[setup-git] push.default = matching（配合两端 refspec）');
 
-  // 4. GitHub 代理探测
+  // 4. HTTP 稳定性参数
+  //    直连 GitHub 时 schannel 经常 "server closed abruptly"，
+  //    关掉 HTTP/2 + 放宽低速超时能显著提高成功率（实测重试即成功）。
+  git(['config', 'http.version', 'HTTP/1.1']);
+  git(['config', 'http.lowSpeedLimit', '0']);
+  git(['config', 'http.lowSpeedTime', '999']);
+  git(['config', 'http.postBuffer', '524288000']);
+
+  // 5. GitHub 代理探测（仅在探测到时配置）
+  //    国内直连 GitHub 不稳，有代理时走代理更稳；
+  //    代理端口探测不到时**不要**配 —— 配了反而每次都立刻失败。
   const port = await detectProxyPort();
   if (port && remoteExists('github')) {
     git(['config', 'remote.github.proxy', `http://127.0.0.1:${port}`]);
     console.log(`[setup-git] 检测到本地代理 ${port}，已给 github 远端配置`);
   } else if (remoteExists('github')) {
-    console.log('[setup-git] 未检测到本地代理，GitHub 直连（若超时请手动配置）');
+    git(['config', '--unset', 'remote.github.proxy']);
+    console.log('[setup-git] 未检测到本地代理，GitHub 走直连（失败时开代理再跑一次本脚本）');
   }
 }
 
