@@ -142,7 +142,12 @@ export default tseslint.config(
 
   // 种子脚本与拦截器允许 console（输出给人看，不是业务日志）
   {
-    files: ['apps/api/prisma/**/*.ts', 'apps/api/src/common/interceptors/trace.interceptor.ts'],
+    files: [
+      'apps/api/prisma/**/*.ts',
+      'apps/api/src/common/interceptors/trace.interceptor.ts',
+      // 工程脚本：配置提示、打点输出就是要给人看的
+      'scripts/**/*.mjs',
+    ],
     rules: { 'no-console': 'off' },
   },
 
