@@ -1,0 +1,39 @@
+# 换行符策略 —— 8 人混合技术栈（Windows / macOS / Linux）的必要约定
+#
+# 为什么需要：
+# 仓库里混着 .ts / .vue / .py（文本）和 .png / .mp4（二进制）。
+# 没有这份约定时，Windows 的 core.autocrlf=true 会把 LF 改成 CRLF，
+# Linux 同事再拉下来又改回去 —— 同一个文件反复变动，
+# git diff 里全是「整行都被改了」，评审时根本看不出真实改动。
+#
+# 规则：
+#   1. 仓库内统一存 LF（换行符在 Git 库里是 LF，检出时再按平台转换）
+#   2. 二进制文件不做任何换行/文本处理
+#   3. 必须在 Windows 原生运行的脚本保留 CRLF（cmd / bat / ps1）
+
+* text=auto eol=lf
+
+# 二进制：不做任何转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.mp4 binary
+*.mp3 binary
+*.wav binary
+*.zip binary
+*.gz binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+
+# Windows 原生脚本：保留 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 锁文件不参与换行转换，避免 pnpm 校验失败
+pnpm-lock.yaml -text
