@@ -66,12 +66,12 @@ ESLint + Prettier —— 不会因为改一个文档就全量重扫。
 
 ### CI 说明
 
-`.github/workflows/ci.yml` 是 **GitHub Actions** 格式，在 Gitee 上不会自动执行。
+`.github/workflows/ci.yml` 是 **GitHub Actions** 格式 —— 在 GitHub 上自动执行，在 Gitee 上不会跑。
 
-| 环境   | 状态        | 做法                                                       |
-| ------ | ----------- | ---------------------------------------------------------- |
-| GitHub | ✅ 可直接跑 | 把本仓库镜像到 GitHub，Actions 会自动触发                  |
-| Gitee  | ⚠️ 需改造   | 改用 Gitee Go 的流水线，或在 Gitee 上手动执行上面 5 条命令 |
+| 环境   | 状态      | 做法                                                       |
+| ------ | --------- | ---------------------------------------------------------- |
+| GitHub | ✅ 自动跑 | `github` 远端已配好，push 到 GitHub 即触发 Actions         |
+| Gitee  | ⚠️ 需改造 | 改用 Gitee Go 的流水线，或在 Gitee 上手动执行上面 5 条命令 |
 
 Gitee Go 的流水线配置与 GitHub Actions YAML 不同，需要单独写一份
 `.workflow`（Gitee Go 的配置目录），不能直接复用。
