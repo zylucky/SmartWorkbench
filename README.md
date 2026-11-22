@@ -152,15 +152,17 @@ pnpm install    # prepare 钩子会自动配好：husky 钩子路径 / git sync 
 
 `scripts/setup-git.mjs` 还会探测本地代理端口（Clash / Mihomo 常用的 7897 等），
 给 GitHub 远端配上 —— 国内直连 GitHub 经常超时，走代理就稳。
+**探测不到代理时不会配**（配了反而每次推送都立刻失败），此时 GitHub 走直连。
 
-配置脚本做的四件事：
+配置脚本做的五件事：
 
-| #   | 配置                      | 作用                                                |
-| --- | ------------------------- | --------------------------------------------------- |
-| 1   | `core.hooksPath = .husky` | 不设的话提交钩子根本不执行（`pre-commit` 形同虚设） |
-| 2   | `alias.sync`              | `git sync` 一次推两个远端                           |
-| 3   | 两端 `push refspec`       | 让 `matching` 模式能把分支推到每个远端              |
-| 4   | `remote.github.proxy`     | 探测本地代理端口，给 GitHub 走代理                  |
+| #   | 配置                      | 作用                                                                                            |
+| --- | ------------------------- | ----------------------------------------------------------------------------------------------- |
+| 1   | `core.hooksPath = .husky` | 不设的话提交钩子根本不执行（`pre-commit` 形同虚设）                                             |
+| 2   | `alias.sync`              | `git sync` 一次推两个远端                                                                       |
+| 3   | 两端 `push refspec`       | 让 `matching` 模式能把分支推到每个远端                                                          |
+| 4   | `http.*` 稳定性参数       | 直连 GitHub 时 schannel 常报 `server closed abruptly`，关 HTTP/2 + 放宽低速超时能显著提高成功率 |
+| 5   | `remote.github.proxy`     | 探测到本地代理才配；探测不到时不配（配了反而每次推送立刻失败）                                  |
 
 原来的显式脚本：
 
