@@ -905,6 +905,69 @@ capability_routes
 
 ---
 
+## 七之五、生产部署方案（2026-11-22 上午）
+
+项目最终跑在**阿里云 ECS / 腾讯云 CVM** 上，不是本地 Windows。
+这一节记录部署形态的取舍与配套产物。
+
+### 两种形态
+
+| | 形态 A：Docker Compose | 形态 B：Node 直跑 |
+|---|---|---|
+| 应用 | 编译成镜像（api / web） | PM2 或 systemd 托管 |
+| 数据库 | compose 内 postgres / redis | 系统级服务，监听 127.0.0.1 |
+| 优点 | 环境一致、升级回滚快 | 构建快、无镜像层 |
+| 缺点 | 首次构建几分钟 | 环境一致性靠人工保证 |
+
+**两者的应用代码完全一样**，差别只在基础设施怎么起。
+
+### 关键取舍
+
+1. **生产不做「静默降级」** —— 开发环境 `DB_REQUIRED=false`（数据库没起也照常起，
+   方便看界面）；生产 `DB_REQUIRED=true` / `REDIS_REQUIRED=true`，
+   依赖挂了进程直接退出交给编排重启。**「看起来能用、实际数据不对」比直接挂掉更危险。**
+
+2. **数据库与 Redis 不对外暴露端口** —— 开发 compose 直接映射 5432/6379 到宿主机，
+   生产 compose 只用 `expose`（仅内部网络可达）。云安全组也只放行 22/80/443。
+
+3. **口令全部从环境变量读** —— 生产 compose 用 `${POSTGRES_PASSWORD:?必须在 .env.production 中设置}`，
+   变量缺失时**在启动阶段就报错**，而不是带着默认口令跑起来。
+
+4. **API 镜像用 bookworm-slim 而非 alpine** —— Prisma 查询引擎在 alpine 上要额外装
+   openssl + libc6-compat，容易踩坑；debian 镜像开箱即用。
+
+5. **Nginx 必须关缓冲** —— SSE（生成进度推送）在 `proxy_buffering on` 下会被攒到
+   响应结束才一次性吐出，前端看不到「实时进度」。同理负载均衡的 idle timeout
+   要调到 900 秒，否则长任务推到一半断连。
+
+6. **对象存储用云厂商 OSS/COS 而非自建 MinIO** —— 同地域内网访问免流量、免运维、
+   自带生命周期；且国内镜像加速器普遍只代理 `library/*` 官方镜像，`minio/minio`
+   拉不到。当前 `storage.upload` 是本地实现，S3 对接是后续工作，文档里如实标注。
+
+### 配套产物
+
+| 文件 | 作用 |
+|---|---|
+| `deploy/docker-compose.prod.yml` | 生产编排：api / web / postgres / redis，带 healthcheck 依赖 |
+| `deploy/Dockerfile.api` | API 多阶段镜像（依赖层独立缓存，运行阶段非 root） |
+| `deploy/Dockerfile.web` | 前端构建 + Nginx 运行（镜像无 Node 攻击面） |
+| `deploy/nginx/shuzi.conf` | 静态托管 + API 反代 + SSE 配置 |
+| `deploy/systemd/shuzi-api.service` | 形态 B 的进程守护单元 |
+| `deploy/.env.production.example` | 生产环境变量模板（必填项有说明） |
+| `scripts/deploy.sh` | 一键部署：init / update / backup / restore / status / logs |
+| `.dockerignore` | 排除 node_modules、密钥、文档、测试产物 |
+
+### 部署脚本的安全检查
+
+`scripts/deploy.sh init` 在动手之前会验三件事：
+
+1. `.env.production` 存在且权限收紧到 600
+2. `PROVIDER_MASTER_KEY` / `POSTGRES_PASSWORD` / `REDIS_PASSWORD` 三个必填项非空
+3. 主密钥 base64 解码后**恰好 32 字节** —— 长度不对 SecretStore 会在启动时才报错，
+   提前在部署阶段拦下来
+
+---
+
 ## 九、下一步
 
 | 优先级 | 事项 | 说明 |
@@ -913,7 +976,8 @@ capability_routes
 | **P0** | ✅ 跑数据库迁移 | 初始迁移 `20261121155502_init` 已应用，11 条能力路由已落库 |
 | **P1** | 配置付费服务商 | 页面「服务配置」里填 LLM / TTS / 文生视频的 Key（DeepSeek、阿里云、火山引擎均可）。不配也能用：热榜走免 Key 降级源，混剪走示例素材 |
 | **P1** | S3 收尾 | 红狐已接通真实 API；降级源已补上；赛道内精细选题仍需红狐恢复 |
-| **P2** | CI 补 E2E | 流水线里加 Playwright 步骤（本地已稳定通过 31 项） |
+| **P2** | CI 补 E2E | 流水线里加 Playwright 步骤（本地已稳定通过 32 项） |
+| **P2** | Gitee CI | `.github/workflows/ci.yml` 是 GitHub Actions 格式，Gitee 上不执行。需另写 Gitee Go 的 `.workflow` |
 
 ### 当前测试基线
 

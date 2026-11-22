@@ -8,6 +8,11 @@ node_modules/
 .env.*.local
 !.env.example
 
+# 生产环境配置（含数据库口令与主密钥）
+.env.production
+.env.production.*
+!deploy/.env.production.example
+
 # 构建产物
 dist/
 build/

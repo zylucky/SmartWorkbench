@@ -1,0 +1,144 @@
+# 生产编排 —— 阿里云 ECS / 腾讯云 CVM 等 Linux 服务器
+#
+# 与 deploy/docker-compose.yml 的区别（那个是**本地开发**用的）：
+#   - 这里跑的是**编译产物镜像**，不是源码挂载
+#   - 密码全部从 .env 读，仓库里不出现任何真实口令
+#   - 数据库 / Redis **不对外暴露端口**，只在内部网络可达
+#   - 带 healthcheck 依赖关系，api 起不来时不会静默半残
+#
+# 用法：
+#   cp deploy/.env.production.example .env.production   # 填写真实值
+#   docker compose --env-file .env.production -f deploy/docker-compose.prod.yml up -d
+#
+# 说明：
+#   - 本方案不含数字人，**不需要 GPU**，普通 2C4G 云主机即可
+#   - 对象存储建议直接用云厂商 OSS / COS（见 .env.production.example 注释），
+#     自建 MinIO 需要额外维护与备份，多数情况下没必要
+
+name: shuzi-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-shuzi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?必须在 .env.production 中设置}
+      POSTGRES_DB: ${POSTGRES_DB:-shuzi}
+      TZ: Asia/Shanghai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-shuzi} -d ${POSTGRES_DB:-shuzi}',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    # 生产环境不对外暴露数据库端口，只在 compose 内部网络可达
+    expose:
+      - '5432'
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --requirepass ${REDIS_PASSWORD:?必须在 .env.production 中设置}
+      --maxmemory 512mb
+      --maxmemory-policy noeviction
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test:
+        ['CMD-SHELL', 'redis-cli -a "${REDIS_PASSWORD}" ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    expose:
+      - '6379'
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+      args:
+        # 国内服务器构建更快：APT_MIRROR=mirrors.aliyun.com
+        APT_MIRROR: ${APT_MIRROR:-deb.debian.org}
+    image: shuzi/api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Shanghai
+      PORT: 3000
+      # 生产环境：数据库不可用就让进程直接退出，交给编排重启，
+      # 而不是降级成「看起来能用、实际数据不对」的状态
+      DB_REQUIRED: 'true'
+      REDIS_REQUIRED: 'true'
+      DATABASE_URL: postgresql://${POSTGRES_USER:-shuzi}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-shuzi}?connect_timeout=5
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      PROVIDER_MASTER_KEY: ${PROVIDER_MASTER_KEY:?必须在 .env.production 中设置}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # 成片工作目录与素材库（挂卷，见下方 volumes）
+      COMPOSE_WORK_DIR: /app/storage/work
+      MATERIAL_ROOT: /app/storage/materials
+      # 对象存储（阿里 OSS / 腾讯 COS）。留空则成片落本地磁盘。
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:-}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-}
+      STORAGE_REGION: ${STORAGE_REGION:-}
+      # 服务商 Key 走「服务配置」页维护；下面这些只是可选的启动兜底
+      REDFOX_API_KEY: ${REDFOX_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      TTS_BASE_URL: ${TTS_BASE_URL:-}
+      TTS_API_KEY: ${TTS_API_KEY:-}
+      TTS_APPID: ${TTS_APPID:-}
+      VIDEO_BASE_URL: ${VIDEO_BASE_URL:-}
+      VIDEO_API_KEY: ${VIDEO_API_KEY:-}
+      VIDEO_MODEL: ${VIDEO_MODEL:-}
+    volumes:
+      - appdata:/app/storage
+    expose:
+      - '3000'
+    logging:
+      driver: json-file
+      options:
+        max-size: '20m'
+        max-file: '5'
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        APT_MIRROR: ${APT_MIRROR:-deb.debian.org}
+    image: shuzi/web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      # 只暴露 HTTP，由宿主机 Nginx 或云厂商 ALB 转发到 80/443
+      - '${WEB_PORT:-8080}:80'
+    logging:
+      driver: json-file
+      options:
+        max-size: '20m'
+        max-file: '5'
+
+volumes:
+  pgdata:
+  redisdata:
+  appdata:

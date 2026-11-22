@@ -62,7 +62,9 @@ export class InfraHealthService {
 
     const started = Date.now();
     try {
-      await withTimeout(this.prisma.$queryRaw`SELECT 1`, 3000);
+      // 超时给到 8 秒：冷启动时 Prisma 首次建连 + 连接池初始化可能要好几秒，
+      // 3 秒会在「数据库其实完全正常」时误报 down。
+      await withTimeout(this.prisma.$queryRaw`SELECT 1`, 8000);
       return {
         name: 'database',
         status: 'up',

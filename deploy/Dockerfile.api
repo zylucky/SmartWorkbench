@@ -1,0 +1,142 @@
+# syntax=docker/dockerfile:1
+#
+# API 镜像 —— NestJS 后端
+#
+# 关键点：
+# 1. 用 bookworm-slim 而不是 alpine —— Prisma 的查询引擎在 alpine 上需要
+#    额外装 openssl + libc6-compat，容易踩坑；debian 镜像开箱即用。
+# 2. 依赖层只复制各 workspace 的 package.json，利用 Docker 层缓存：
+#    改业务代码不会触发依赖重装。
+# 3. 构建产物只保留 dist + node_modules，运行镜像不含源码。
+
+# ─────────────────────────── 构建阶段 ───────────────────────────
+FROM node:22-bookworm-slim AS builder
+
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+# 关闭 Next/Telemetry 之类的不需要交互；Prisma 不询问交互式输入
+ENV CI=true
+
+# 软件源可覆盖：国内服务器构建时用阿里云镜像快很多
+#   docker build --build-arg APT_MIRROR=mirrors.aliyun.com ...
+ARG APT_MIRROR=deb.debian.org
+ENV APT_MIRROR=${APT_MIRROR}
+
+# npm 源同样可覆盖 —— 国内直连 registry.npmjs.org 很慢
+#   docker build --build-arg NPM_REGISTRY=https://registry.npmmirror.com ...
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
+
+# Prisma 引擎二进制也走镜像 —— prisma generate 会从 binaries.prisma.sh 下载，
+# 直连在国内非常慢（构建会卡住好几分钟）。
+#   docker build --build-arg PRISMA_ENGINES_MIRROR=https://registry.npmmirror.com/-/binary/prisma ...
+ARG PRISMA_ENGINES_MIRROR=https://binaries.prisma.sh
+ENV PRISMA_ENGINES_MIRROR=${PRISMA_ENGINES_MIRROR}
+
+RUN corepack enable \
+ && echo "deb http://$APT_MIRROR/debian bookworm main" > /etc/apt/sources.list \
+ && echo "deb http://$APT_MIRROR/debian-security bookworm-security main" > /etc/apt/sources.list.d/security.list \
+ && rm -f /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# ---- 依赖层：只复制清单 ----
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY apps/api/package.json      apps/api/
+COPY apps/web/package.json      apps/web/
+COPY packages/contracts/package.json packages/contracts/
+# 根 package.json 的 prepare 钩子会调用它。Docker 构建里没有 .git，
+# 脚本自己会跳过；但文件本身必须存在，否则 prepare 直接失败、装依赖都装不上。
+COPY scripts/setup-git.mjs scripts/
+
+# HUSKY=0 让 husky 跳过（构建容器里没有 .git，装钩子没意义）
+ENV HUSKY=0
+
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    pnpm install --frozen-lockfile
+
+# ---- 源码层 ----
+COPY . .
+
+# 顺序不能反：Prisma Client 必须**先**生成，
+# 否则编译 api 时 PrismaService 上还没有 providerConfig / capabilityRoute 这些模型，
+# 报一堆 "Property 'capabilityRoute' does not exist on type 'PrismaService'"。
+#
+# prisma.config.ts 强制要求 DATABASE_URL 存在，但 generate 阶段只生成客户端代码、
+# 不连数据库，所以这里给一个构建期占位值即可。真实连接串在运行时由 compose 注入。
+RUN export DATABASE_URL="postgresql://build:build@localhost:5432/build" \
+ && pnpm --filter @shuzi/contracts build \
+ && pnpm --filter @shuzi/api exec prisma generate \
+ && pnpm --filter @shuzi/api build
+
+# ---- 裁剪出运行需要的依赖 ----
+# 只装 api 的生产依赖（含 contracts，因为 contracts 是 workspace 依赖）
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    pnpm --filter @shuzi/api --prod deploy --legacy /prod/api
+
+# ─────────────────────────── 运行阶段 ───────────────────────────
+FROM node:22-bookworm-slim AS runtime
+
+ENV NODE_ENV=production
+ENV TZ=Asia/Shanghai
+ENV PORT=3000
+
+ARG APT_MIRROR=deb.debian.org
+ENV APT_MIRROR=${APT_MIRROR}
+
+# npm 源同样可覆盖 —— 国内直连 registry.npmjs.org 很慢
+#   docker build --build-arg NPM_REGISTRY=https://registry.npmmirror.com ...
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
+
+# Prisma 引擎二进制也走镜像 —— prisma generate 会从 binaries.prisma.sh 下载，
+# 直连在国内非常慢（构建会卡住好几分钟）。
+#   docker build --build-arg PRISMA_ENGINES_MIRROR=https://registry.npmmirror.com/-/binary/prisma ...
+ARG PRISMA_ENGINES_MIRROR=https://binaries.prisma.sh
+ENV PRISMA_ENGINES_MIRROR=${PRISMA_ENGINES_MIRROR}
+
+RUN echo "deb http://$APT_MIRROR/debian bookworm main" > /etc/apt/sources.list \
+ && echo "deb http://$APT_MIRROR/debian-security bookworm-security main" > /etc/apt/sources.list.d/security.list \
+ && rm -f /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends openssl ca-certificates tzdata \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Prisma 引擎 + 编译产物
+COPY --from=builder /prod/api/node_modules ./node_modules
+COPY --from=builder /app/node_modules/.pnpm ./node_modules/.pnpm
+# 可执行入口：部署时要跑 `prisma migrate deploy`，而 prisma 是 devDependency，
+# 不会进 --prod 依赖集，所以从构建阶段把 apps/api 的 node_modules 整体带过来。
+#
+# 注意不能只拷 .bin —— pnpm 的 bin 是 **shim 脚本**（不是软链接），
+# 里面按相对路径找 ../../node_modules/.pnpm/... 或同级的包本体。
+# 只拷 .bin 会得到「文件在、但执行时 MODULE_NOT_FOUND」这种极难查的错。
+# 这里拷整个 node_modules 目录：里面几乎全是符号链接，实体已在上面的 .pnpm 里，
+# 体积几乎不增加。
+COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules
+COPY --from=builder /app/apps/api/dist ./apps/api/dist
+COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
+COPY --from=builder /app/packages/contracts/dist ./packages/contracts/dist
+COPY --from=builder /app/packages/contracts/package.json ./packages/contracts/package.json
+COPY --from=builder /app/package.json ./package.json
+
+# 成片工作目录与素材库（挂卷覆盖也可以）
+RUN mkdir -p /app/storage/materials /app/storage/work
+
+# 非 root 运行
+RUN useradd --system --uid 1001 --create-home shuzi \
+ && chown -R shuzi:shuzi /app
+USER shuzi
+
+EXPOSE 3000
+
+# 用 /health/live 做存活探针（不查数据库，数据库挂了不该触发重启风暴）
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:3000/api/v1/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["node", "apps/api/dist/main.js"]

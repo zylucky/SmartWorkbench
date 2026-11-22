@@ -1,0 +1,27 @@
+[Unit]
+Description=智能工作台 API 服务
+Documentation=https://gitee.com/zylucky/smart-workbench
+# 形态 B（Node 直跑）用的进程守护单元。
+# 形态 A（Docker Compose）不需要这个文件 —— compose 的 restart: unless-stopped 已经管了。
+
+[Service]
+Type=simple
+User=shuzi
+Group=shuzi
+WorkingDirectory=/opt/shuzi/smart-workbench/apps/api
+EnvironmentFile=/opt/shuzi/smart-workbench/.env.production
+ExecStart=/usr/bin/node dist/main.js
+Restart=always
+RestartSec=5
+
+# 优雅停机：先停止接受新请求，等在途请求处理完
+# 成片合成可能跑几分钟，给足时间
+KillSignal=SIGTERM
+TimeoutStopSec=120
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=shuzi-api
+
+[Install]
+WantedBy=multi-user.target

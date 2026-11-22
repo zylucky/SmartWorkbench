@@ -8,37 +8,109 @@
 
 ## 快速开始
 
+**先对号入座** —— 本地开发和服务器部署是两套流程：
+
+| 你的情况                    | 走哪条                                                       |
+| --------------------------- | ------------------------------------------------------------ |
+| 本地改代码、调接口、写样式  | [本地开发](#本地开发)（三条路径任选，**都不强制装 Docker**） |
+| 部署到阿里云 / 腾讯云服务器 | [生产部署](#生产部署) → 详见 [部署方案](docs/deployment.md)  |
+
+---
+
+### 本地开发
+
+> **不需要装 Docker Desktop。** 下面三条路径是等价的，选最省事的那条：
+> 路径 A 适合习惯容器化的；路径 B 适合已经有数据库的；路径 C 适合只想先看看界面。
+
+#### 路径 A：用 Docker 起数据库（最省事）
+
 ```bash
-# 1. 装依赖（pnpm workspace）
 pnpm install
 
-# 2. 起基础设施（Postgres + Redis）
-#    Windows：一条命令搞定（会启动 Docker Desktop 并等它就绪）
-powershell -ExecutionPolicy Bypass -File scripts\start-docker.ps1
-#    其他平台：确保 Docker 在跑，然后
+# 起 Postgres + Redis
 pnpm infra:up
-#    需要对象存储时（可选，国内镜像源通常拉不到 minio 镜像）：
-docker compose -f deploy/docker-compose.yml --profile object-storage up -d
+```
 
-# 3. 初始化数据库
-cp .env.example .env
-# 生成主密钥并填入 .env 的 PROVIDER_MASTER_KEY
-node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
-pnpm db:generate
-pnpm db:migrate
-pnpm db:seed
+Windows 上如果没手动开 Docker Desktop，`scripts\start-docker.ps1` 会帮你启动并等它就绪：
 
-# 4. 开发模式（api :3000 + web :5173）
+```bash
+# scripts\start-docker.ps1（仅 Windows / 仅本地开发用）
+```
+
+#### 路径 B：用系统里已有的 Postgres / Redis
+
+```bash
+pnpm install
+
+# 改 .env 指向你自己的实例
+#   DATABASE_URL=postgresql://user:pass@127.0.0.1:5432/shuzi
+#   REDIS_URL=redis://:pass@127.0.0.1:6379
+```
+
+#### 路径 C：什么都不装（只想先看界面）
+
+```bash
+pnpm install
 pnpm dev
+```
+
+数据库与 Redis 连不上时后端会**自动降级启动**，不影响看界面：
+
+- 热点追踪走免 Key 的公开热榜（百度热搜 / B 站热门，界面上标注「降级」标签）
+- 成片自动生成 6 段示例素材，混剪管线照样跑得通
+
+> 路径 A / B 装好基础设施后初始化一次数据库：
+>
+> ```bash
+> cp .env.example .env
+> # 生成主密钥并填进 .env 的 PROVIDER_MASTER_KEY
+> node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+> pnpm db:generate
+> pnpm db:migrate
+> pnpm db:seed
+> ```
+
+#### 启动开发服务
+
+```bash
+pnpm dev        # 同时起 api :3000 + web :5173
 ```
 
 浏览器打开 <http://localhost:5173>。
 
 > **服务配置**：把 API Key 填进 `.env`（如 `REDFOX_API_KEY=`），重启后端即可 ——
-> 系统会自动创建配置并建立能力路由链。也可以在「服务配置」页手动配置。
-> **不配任何 Key 也能启动**：热点追踪会自动降级到免 Key 的公开热榜
-> （百度热搜 / B 站热门，界面上标注「降级」标签），成片会自动生成 6 段示例素材，
-> 混剪管线照样跑得通。
+> 系统会自动创建配置并建立能力路由链。也可以在「服务配置」页手动配置（推荐，改完立即生效）。
+> **不配任何 Key 也能用**，降级策略见上。
+
+---
+
+### 生产部署
+
+运行环境是 **阿里云 ECS / 腾讯云 CVM 等 Linux 云服务器**，
+与上面的本地开发流程**完全不同**。
+
+```bash
+# 服务器上
+cd /opt/shuzi/smart-workbench
+cp deploy/.env.production.example .env.production
+chmod 600 .env.production
+# 填好 PROVIDER_MASTER_KEY / POSTGRES_PASSWORD / REDIS_PASSWORD
+
+./scripts/deploy.sh init        # 构建镜像 → 启动 → 迁移数据库 → 写种子
+```
+
+完整方案（云主机选型、安全组、防火墙、Nginx 与 HTTPS、
+对象存储、备份与回滚、监控、故障排查表）见 **[docs/deployment.md](docs/deployment.md)**。
+
+> 生产环境与本地的关键差别：
+>
+> - `DB_REQUIRED=true` / `REDIS_REQUIRED=true` —— 依赖挂了进程直接退出交给编排重启，
+>   不做「看起来能用、实际数据不对」的降级
+> - 数据库与 Redis **不对公网暴露端口**
+> - `PROVIDER_MASTER_KEY` 必须是新生成的随机值
+> - 成片产物建议落对象存储（阿里 OSS / 腾讯 COS）而不是本机磁盘
+
+---
 
 ## 代码仓库
 
@@ -161,13 +233,15 @@ Gitee Go 的流水线配置与 GitHub Actions YAML 不同，需要单独写一�
 
 ## 文档
 
-| 文档                              | 内容                                                                      |
-| --------------------------------- | ------------------------------------------------------------------------- |
-| [技术方案](docs/tech-plan.md)     | 前端/后端选型、依赖清单、版本策略、实施顺序                               |
-| [产品需求 PRD](docs/PRD.md)       | 产品定位、功能清单、页面结构、核心流程、数据模型、成本模型、团队分工      |
-| [可行性方案](docs/feasibility.md) | 采纳清单（40+ 项目，含 star/许可/采纳方式）、许可风险分级、里程碑验收标准 |
-| [架构方案](docs/architecture.md)  | Provider 抽象详解、配置接口设计、数据库设计、团队协作规范                 |
-| [产品原型](prototype/index.html)  | 可交互原型（单文件，双击浏览器打开）· [说明](prototype/README.md)         |
+| 文档                                                   | 内容                                                                      |
+| ------------------------------------------------------ | ------------------------------------------------------------------------- |
+| [技术方案](docs/tech-plan.md)                          | 前端/后端选型、依赖清单、版本策略、实施顺序                               |
+| [产品需求 PRD](docs/PRD.md)                            | 产品定位、功能清单、页面结构、核心流程、数据模型、成本模型、团队分工      |
+| [可行性方案](docs/feasibility.md)                      | 采纳清单（40+ 项目，含 star/许可/采纳方式）、许可风险分级、里程碑验收标准 |
+| [架构方案](docs/architecture.md)                       | Provider 抽象详解、配置接口设计、数据库设计、团队协作规范                 |
+| **[部署方案](docs/deployment.md)**                     | **阿里云 / 腾讯云服务器部署：云主机选型、安全组、Docker、Compose、        |
+| Nginx 与 HTTPS、对象存储、备份回滚、监控、故障排查表** |
+| [产品原型](prototype/index.html)                       | 可交互原型（单文件，双击浏览器打开）· [说明](prototype/README.md)         |
 
 **快速看原型**：双击 `prototype/index.html` → 热点追踪 → 点任意卡片的「AI解析生成文案」→ 底部「用这条文案去生成」→ 一站式生成 → 「开始生成」→ 成片 → 服务配置。
 
@@ -313,11 +387,19 @@ pnpm lint             # ESLint
 pnpm format           # Prettier 格式化
 pnpm test             # 单元 + 集成测试（130 个）
 pnpm test:e2e         # 端到端 + 样式回归（31 个）
-pnpm infra:up         # 起基础设施
-pnpm infra:down       # 停基础设施
+pnpm infra:up         # 起本地基础设施（本地开发用）
+pnpm infra:down       # 停本地基础设施
 pnpm db:migrate       # 数据库迁移
 pnpm db:seed          # 种子数据
 pnpm db:studio        # Prisma Studio
+
+# ── 服务器部署（Linux 生产环境）──
+./scripts/deploy.sh init      # 首次部署：构建 → 启动 → 迁移 → 种子
+./scripts/deploy.sh update    # 拉代码 → 重建 → 迁移 → 重启
+./scripts/deploy.sh status    # 查看服务与健康状态
+./scripts/deploy.sh logs      # 跟踪日志
+./scripts/deploy.sh backup    # 备份数据库
+git sync                     # 一次推到 Gitee + GitHub 两个远端
 ```
 
 ## 许可红线
