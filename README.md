@@ -1,0 +1,319 @@
+# 智能工作台（shuzi）
+
+「热点追踪 → 一站式生成 → 成片」全链路自媒体工作台。
+
+**核心原则：能直接采纳现成高星开源项目的不自研。** 自研仅三块：Provider 配置中枢、YAML 编排引擎、工作台前端。
+
+> **MVP 范围**：不含数字人。画面来源为云端文生视频 API 或本地素材库混剪。本机零 GPU 依赖。
+
+## 快速开始
+
+```bash
+# 1. 装依赖（pnpm workspace）
+pnpm install
+
+# 2. 起基础设施（Postgres + Redis）
+#    Windows：一条命令搞定（会启动 Docker Desktop 并等它就绪）
+powershell -ExecutionPolicy Bypass -File scripts\start-docker.ps1
+#    其他平台：确保 Docker 在跑，然后
+pnpm infra:up
+#    需要对象存储时（可选，国内镜像源通常拉不到 minio 镜像）：
+docker compose -f deploy/docker-compose.yml --profile object-storage up -d
+
+# 3. 初始化数据库
+cp .env.example .env
+# 生成主密钥并填入 .env 的 PROVIDER_MASTER_KEY
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+pnpm db:generate
+pnpm db:migrate
+pnpm db:seed
+
+# 4. 开发模式（api :3000 + web :5173）
+pnpm dev
+```
+
+浏览器打开 <http://localhost:5173>。
+
+> **服务配置**：把 API Key 填进 `.env`（如 `REDFOX_API_KEY=`），重启后端即可 ——
+> 系统会自动创建配置并建立能力路由链。也可以在「服务配置」页手动配置。
+> **不配任何 Key 也能启动**：热点追踪会自动降级到免 Key 的公开热榜
+> （百度热搜 / B 站热门，界面上标注「降级」标签），成片会自动生成 6 段示例素材，
+> 混剪管线照样跑得通。
+
+## 文档
+
+| 文档                              | 内容                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| [技术方案](docs/tech-plan.md)     | 前端/后端选型、依赖清单、版本策略、实施顺序                               |
+| [产品需求 PRD](docs/PRD.md)       | 产品定位、功能清单、页面结构、核心流程、数据模型、成本模型、团队分工      |
+| [可行性方案](docs/feasibility.md) | 采纳清单（40+ 项目，含 star/许可/采纳方式）、许可风险分级、里程碑验收标准 |
+| [架构方案](docs/architecture.md)  | Provider 抽象详解、配置接口设计、数据库设计、团队协作规范                 |
+| [产品原型](prototype/index.html)  | 可交互原型（单文件，双击浏览器打开）· [说明](prototype/README.md)         |
+
+**快速看原型**：双击 `prototype/index.html` → 热点追踪 → 点任意卡片的「AI解析生成文案」→ 底部「用这条文案去生成」→ 一站式生成 → 「开始生成」→ 成片 → 服务配置。
+
+## 技术栈
+
+| 层   | 选型                      | 版本             | 说明                                       |
+| ---- | ------------------------- | ---------------- | ------------------------------------------ |
+| 前端 | Vue + Vite + Element Plus | 3.5 / 8.3 / 2.14 | 后台底座采纳 vue-vben-admin（33.8k★, MIT） |
+| 后端 | NestJS                    | 11               | 沿用本地已有的 NestJS 工程经验             |
+| 契约 | `packages/contracts`      | Zod 4            | 前后端唯一真源，15 个能力定义              |
+| 队列 | BullMQ + Redis            | 6 / 7            | 渲染任务异步                               |
+| 存储 | PostgreSQL + MinIO        | 16               | 配置/任务/素材/作品数据                    |
+| GPU  | **不需要**                | —                | 取消数字人后全部走云端 API 或纯 CPU        |
+
+> **版本策略**：刻意不追 newest。2026-11 的 latest 是 TypeScript 7.0（原生重写）、Vite 8.3、NestJS 12、Prisma 8-rc。本项目用 TS 5.9 / NestJS 11 / Prisma 6，理由见 [技术方案 §5](docs/tech-plan.md)。
+
+## 采纳的高星项目（部分）
+
+| 模块       | 项目                                                                                                       | Star          | 许可                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------- | ------------- | -------------------- |
+| 热点数据   | [redfox-community](https://github.com/redfox-data/redfox-community)                                        | 467           | 脚本免费/API 付费    |
+| 热点兜底   | [MediaCrawler](https://github.com/NanmiCoder/MediaCrawler)                                                 | 70.7k         | 自定义非商用         |
+| 跨平台热榜 | [TrendRadar](https://github.com/sansan0/TrendRadar)                                                        | 63.7k         | GPL-3.0              |
+| 工作台参考 | [AiToEarn](https://github.com/yikart/AiToEarn)                                                             | 28.3k         | MIT                  |
+| 一站式生成 | [MoneyPrinterTurbo](https://github.com/harry0703/MoneyPrinterTurbo)                                        | 144.3k        | MIT                  |
+| 一站式生成 | [Pixelle-Video](https://github.com/ATH-MaaS/Pixelle-Video)                                                 | 30.2k         | Apache-2.0           |
+| 爆款克隆   | [hypit](https://github.com/hypit-ai/hypit)                                                                 | 30.5k         | 非标                 |
+| TTS        | [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) / [CosyVoice](https://github.com/QwenAudio/CosyVoice) | 65.3k / 24.4k | MIT / Apache-2.0     |
+| ASR        | [FunASR](https://github.com/modelscope/FunASR)                                                             | 21.1k         | MIT                  |
+| 剪辑       | [AutoClip](https://github.com/zhouxiaoka/autoclip) / [FunClip](https://github.com/modelscope/FunClip)      | 10.7k / 6.6k  | MIT                  |
+| 发布       | [social-auto-upload](https://github.com/dreammis/social-auto-upload)                                       | 16.7k         | MIT                  |
+| 管线范式   | [OpenMontage](https://github.com/OpenMontageInc/OpenMontage)                                               | 81.5k         | AGPL-3.0（只读架构） |
+
+## 三层结构
+
+| 层                       | 职责                                                                             | 关键文件                                   |
+| ------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------ |
+| `packages/contracts`     | Zod schema 定义 15 个**能力**、Provider 接口、错误码。业务只依赖能力，不依赖厂商 | `src/schema.ts` / `src/index.ts`           |
+| `apps/api/src/providers` | 注册表：能力路由链、故障自动降级、超时、密钥加解密                               | `provider.registry.ts` / `secret.store.ts` |
+| `apps/api/src/modules/*` | 业务实现。每个模块调 `registry.invoke('capability', ...)`，不碰 SDK              | `hotspot/` `generation/`                   |
+
+## 目录结构
+
+```
+shuzi/
+├─ docs/                       方案文档（PRD / 可行性 / 架构 / 技术方案）
+├─ packages/contracts/         Zod 契约（唯一真源）
+├─ apps/api/                   NestJS 后端
+│  ├─ prisma/schema.prisma     7 张表
+│  ├─ test/                    62 个测试（单测 + 集成 + 真实成片）
+│  └─ src/
+│     ├─ common/               过滤器/拦截器/管道（错误码归一、审计、trace）
+│     ├─ config/env.ts         环境变量校验（启动即失败）
+│     ├─ providers/            ★ 自研：Registry + SecretStore + 落库
+│     └─ modules/
+│         ├─ hotspot/          热点追踪（redfox Provider + 赛道词表 + Redis 缓存）
+│         ├─ generation/       ★ 自研：编排引擎 + 4 条管线 + 3 个 Provider
+│         ├─ compose/          ★ 自研：字幕生成 + FFmpeg 合成 + 素材库
+│         ├─ jobs/             BullMQ Worker + 任务状态机
+│         ├─ providers/        配置管理 API（动态表单 + 路由链编辑器）
+│         ├─ events/           SSE 事件总线
+│         └─ health/           健康检查 + 平台状态快照
+├─ apps/web/                   Vue3 工作台
+│  ├─ src/api/                 5 个模块的 API 层
+│  ├─ src/stores/              3 个 Pinia store
+│  ├─ src/views/               4 个页面
+│  ├─ src/components/          作品卡片 + 解析弹窗
+│  └─ e2e/                     31 个端到端 + 样式回归测试
+├─ deploy/docker-compose.yml   postgres/redis/minio（纯 CPU）
+├─ scripts/setup-windows.ps1   Windows 一键环境准备（WSL2 + Docker + 镜像源）
+├─ prototype/                  ★ 可交互产品原型（index.html + 说明）
+└─ vendor/                     采纳项目的 fork（含 UPSTREAM.md 规范）
+```
+
+## 已实现的 4 条管线
+
+| 管线             | id                 | 用途               | 画面来源     | 单条成本    |
+| ---------------- | ------------------ | ------------------ | ------------ | ----------- |
+| 一键口播成片     | `one_stop_speech`  | 选题直接出片       | 云端文生视频 | ¥13 ~ 26    |
+| 爆款复刻成片     | `replicate_viral`  | 粘链接复刻对标视频 | 云端文生视频 | ¥13 ~ 26    |
+| 素材混剪批量出片 | `mixcut_batch`     | 批量产量           | 本地素材库   | **≈ ¥0.07** |
+| 图文转视频       | `article_to_video` | 长文/公众号转视频  | 文生图       | ≈ ¥1.86     |
+
+## 团队协作规范
+
+三条硬规范，已落地为 ESLint 规则 + CI 检查：
+
+1. **能力调用必须走 Registry** — 业务模块禁止裸 `fetch('https://...')`，只能新增 Provider 实现
+2. **契约单一真源** — 接口类型必须定义在 `packages/contracts`，前后端共用同一份 Zod schema
+3. **禁止 any** — 用 `unknown` + Zod 收窄替代
+
+## 成片合成（本地 FFmpeg）
+
+画面与配音合成完全在本地跑，**不消耗外部额度**，这是混剪管线成本能到 ¥0.07 的关键。
+
+```bash
+# 自动探测 FFmpeg（npm 静态包 → 系统 PATH → 常见安装目录）
+# 已随项目安装 @ffmpeg-installer/ffmpeg，无需手动配置
+curl http://localhost:3000/api/v1/compose/ffmpeg/status
+```
+
+合成流水线（借鉴 MoneyPrinterTurbo 的设计，Node 实现）：
+
+| 阶段 | 动作                     | 关键决策                                                   |
+| ---- | ------------------------ | ---------------------------------------------------------- |
+| 0    | 无字幕时按口播稿生成 ASS | 字幕样式跟随画布尺寸                                       |
+| 1    | 统一每个片段的编码参数   | `scale`+`crop` 铺满、`setsar=1` 修 SAR、BT.709 色彩统一    |
+| 2    | concat demuxer 拼接      | `-c copy` 不重编码，只编码一次                             |
+| 3    | 烧录字幕                 | 用 ASS 而非 SRT（样式可控、路径转义简单）                  |
+| 4    | 混音（配音 + BGM）       | `amix` + BGM 循环铺满 + 末尾淡出；BGM 失败自动降级为纯配音 |
+| 5    | 输出                     | H.264 / yuv420p / 30fps / AAC 192k                         |
+
+**字幕生成**：按中文语速（约 4.5 字/秒）分配时间轴，按句分页（每句一条，不会出现整屏长字幕），单行不超过 16 字。
+
+## 测试体系
+
+| 层次           | 工具                 | 数量    | 覆盖                                                  |
+| -------------- | -------------------- | ------- | ----------------------------------------------------- |
+| 契约单测       | vitest               | 35      | Zod schema 约束、错误码映射、**网络错误可重试语义**   |
+| 后端单测       | vitest               | 27      | 字幕生成、Provider 路由降级、降级源解析、空密钥处理   |
+| 后端集成       | vitest + supertest   | 45      | 真实 Nest 应用跑完整 HTTP 链路、**健康检查降级语义**  |
+| **真实成片**   | vitest + 真 FFmpeg   | 7       | 生成素材 → 真合成 → 校验产物（720x1280 / H.264 / 6s） |
+| 前端单测       | vitest               | 16      | 数字与金额格式化                                      |
+| **E2E + 样式** | Playwright + 真 Edge | 32      | 四页面渲染、布局溢出检测、交互、**配置实例管理**      |
+| **合计**       |                      | **162** |                                                       |
+
+样式测试不只是截图，而是用断言检测真实布局问题：横向溢出、元素越界、文本硬裁切、容器溢出、尺寸塌陷。
+
+```bash
+pnpm test           # 130 个单元 + 集成测试
+pnpm test:e2e       # 31 个端到端 + 样式回归
+```
+
+## 命令速查
+
+```bash
+pnpm dev              # 同时启动 api + web
+pnpm dev:api          # 只启后端（:3000）
+pnpm dev:web          # 只启前端（:5173）
+pnpm build            # 构建全部包
+pnpm typecheck        # 类型检查
+pnpm lint             # ESLint
+pnpm format           # Prettier 格式化
+pnpm test             # 单元 + 集成测试（130 个）
+pnpm test:e2e         # 端到端 + 样式回归（31 个）
+pnpm infra:up         # 起基础设施
+pnpm infra:down       # 停基础设施
+pnpm db:migrate       # 数据库迁移
+pnpm db:seed          # 种子数据
+pnpm db:studio        # Prisma Studio
+```
+
+## 许可红线
+
+GPL / AGPL 项目（TrendRadar、OpenMontage、insprira、MediaCrawler）**只做独立进程调用或只读架构文档，不复制代码进 `apps/`**。CI 里有 license 扫描拦截。详见 `vendor/README.md`。
+
+## 状态
+
+| 阶段                                  | 状态                                                                       |
+| ------------------------------------- | -------------------------------------------------------------------------- |
+| 方案与原型                            | ✅ 完成                                                                    |
+| S1 工程基座                           | ✅ 完成（pnpm workspace / TS 严格 / ESLint / CI / 162 个测试）             |
+| S2 契约与 Provider 骨架               | ✅ 完成（Zod 契约 / Registry 落库 / 配置 API + 动态表单页 / 路由链编辑器） |
+| S3 热点追踪（真实红狐 API）           | ✅ 完成（抖音热榜 50 条真实数据 / 视频号作品真实数据 / 话题标签解析）      |
+| S4 一站式生成（队列 + SSE）           | ✅ 完成（BullMQ Worker / 任务状态机 / SSE 进度推送 / 失败正确记账）        |
+| S5 成片（本地 FFmpeg 合成）           | ✅ 完成（字幕生成 / concat 拼接 / 字幕烧录 / 混音 / **真实出片已验证**）   |
+| S6 稳定性（降级链 / 健康检查）        | ✅ 完成（免 Key 降级热榜源 / 网络错误可重试 / degraded 语义）              |
+| 基础设施                              | ✅ 完成（Postgres + Redis 容器化 / 迁移与种子已落库）                      |
+| S5 分发（发布到各平台）               | ⬜ 待做                                                                    |
+| S6 收尾（成本看板 / 密钥轮换 / 部署） | ⬜ 待做                                                                    |
+
+### 降级链：主源挂了也能用
+
+`hotspot.ranking` 能力配了两条链路，按优先级自动切换：
+
+| 优先级 | 服务商                          | 需要 Key | 覆盖范围                       |
+| ------ | ------------------------------- | -------- | ------------------------------ |
+| 10     | 红狐                            | ✅       | 抖音/小红书/视频号 28 赛道细分 |
+| 20     | 公开热榜（百度热搜 / B 站热门） | ❌       | 全网通用热榜，无赛道维度       |
+
+主源故障时自动切到降级源，界面上的条目会带 **「降级 · 哔哩哔哩」** 标签 ——
+诚实告诉用户这是兜底数据，不是所选赛道的榜单。
+
+同样地，**成片链路零配置可用**：素材库为空时启动会生成 6 段示例素材
+（开场 / 正文 / 结尾三个场景），混剪管线立刻能跑通。换成自己的素材后删掉示例目录即可。
+
+### 服务配置方式
+
+**两种方式，二选一**：
+
+| 方式                 | 怎么做                                       | 适合                     |
+| -------------------- | -------------------------------------------- | ------------------------ |
+| **页面配置**（推荐） | 「服务配置」页填表单保存                     | 随时改 Key、多服务商实例 |
+| **环境变量**         | 改 `.env` 里的 `REDFOX_API_KEY` 等，重启后端 | 部署环境、CI、快速切换   |
+
+**页面上能配什么**（全部字段由后端 schema 驱动，新增服务商前端零改动）：
+
+| 服务商                | 可配字段                                                 |
+| --------------------- | -------------------------------------------------------- |
+| 红狐数据              | API Key、API 域名                                        |
+| 大模型（OpenAI 兼容） | API Key、Base URL、模型、温度、最大 Token、系统提示词    |
+| 语音合成（云端）      | API Key、AppKey、API 域名、默认音色、语速、音调          |
+| 云端视频生成          | 服务商、API Key、API 域名、模型/接入点、分辨率、默认时长 |
+| 本地合成（FFmpeg）    | 工作目录、FFmpeg 路径、素材库目录、视频编码器            |
+| 公开热榜              | 免 Key，无需配置                                         |
+
+**配置实例**：同一家服务商可以配多份（生产 / 备用），在服务商下方的实例条里切换。
+
+- 改 Key = **原地更新**当前实例，不会多出一条记录
+- 密钥输入框留空 = 保持原密钥不变（接口永不回传明文，只给掩码 `sk-t****7890`）
+- 「新建实例」可加备用源；「删除当前」删掉不用的
+- 优先级数字越小越靠前，生产填 10、备用填 20
+- 「连通性测试」会用**当前这份**配置真实调一次上游并回显结果
+  （模型名对不上时会直接列出账号实际可用的模型）
+
+**本地合成的 4 个字段是真生效的**：改完立刻影响素材库扫描、合成输出目录与编码器，
+`GET /api/v1/compose/ffmpeg/status` 的 `effective` 字段会回显当前实际生效的路径。
+
+### 两个付费服务商的实测结论
+
+| 服务商                 | 状态        | 实测                                                                                                                                                                                                                                                |
+| ---------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 语音合成（阿里云 NLS） | ✅ 真实可用 | 路径 `/stream/v1/tts`，参数 `appkey` / `token` / `text`（**token 在 body 里，不是请求头**）。假 Key 能正确返回 `ACCESS_DENIED: The token ... is invalid`                                                                                            |
+| 云端视频生成           | ✅ 真实可用 | 按厂商分支：火山 `/api/v3/contents/generations/tasks`、阿里 `/api/v1/services/aigc/video-generation/video-synthesis`、智谱 `/api/paas/v4/videos/generations`、Replicate `/v1/predictions`、MiniMax `/v1/video_generation`。异步任务内部轮询直到出片 |
+
+云端视频是**异步任务**（提交后返回 task id，几十秒到几分钟才出片），
+Provider 内部会轮询到视频地址再返回，下游合成直接用该地址（FFmpeg 支持 URL 输入）。
+
+**「连通性测试」会真的调一次上游**：
+填假 Key 会拿到真实的 401/403 报错，而不是笼统的「配置完整」。
+
+### 唯一不在界面上的两个密钥
+
+| 变量                                        | 为什么不能放界面                                                                                                                    |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `PROVIDER_MASTER_KEY`                       | 它是加密其他服务商 Key 的主密钥。放界面就循环依赖了（要用它解密才能看到界面配置；改它会让所有已存密文失效）。只在 `.env` 里配一次。 |
+| `STORAGE_ACCESS_KEY` / `STORAGE_SECRET_KEY` | MinIO 对象存储凭据。MinIO 是可选 profile，本地成片走本地文件系统，不需要它。                                                        |
+
+### 环境变量方式（也生效）
+
+`.env` 或系统环境变量里有 Key 时，启动会自动创建对应配置并建立路由链 ——
+和页面配置并存，**页面配置优先**（env 不会覆盖你在页面上改过的值）。
+
+| 环境变量                    | 对应服务商            |
+| --------------------------- | --------------------- |
+| `REDFOX_API_KEY`            | 红狐数据              |
+| `LLM_API_KEY`               | 大模型（OpenAI 兼容） |
+| `TTS_API_KEY` + `TTS_APPID` | 语音合成（云端）      |
+| `VIDEO_API_KEY`             | 云端视频生成          |
+
+### 红狐 API 实测要点
+
+踩过的坑，配置前先知道：
+
+- **成功码是 `2000`**（不是 HTTP 200），积分不足是 `3210`/`3201`
+- **视频号热榜端点未开放**（`/sph/search/likesRank` 返回 404），热榜默认走抖音
+- **提文案端点已失效**（`/cozeSkill/extractCopy` 404），改用平台自建的六段式拆解 + 改写
+- 完整实测记录见 [技术方案 §七之二](docs/tech-plan.md)
+
+### 已从开源项目借鉴的部分
+
+| 项目                                                                | Star   | 许可 | 借鉴内容                                             |
+| ------------------------------------------------------------------- | ------ | ---- | ---------------------------------------------------- |
+| [MoneyPrinterTurbo](https://github.com/harry0703/MoneyPrinterTurbo) | 144.9k | MIT  | concat demuxer 拼接 + BT.709 色彩统一 + 分阶段流水线 |
+| [autoclip](https://github.com/zhouxiaoka/autoclip)                  | 12.4k  | MIT  | 字幕按句分页 + 长视频队列重试                        |
+| [AiToEarn](https://github.com/yikart/AiToEarn)                      | 28.3k  | MIT  | 能力路由链编辑器 UI                                  |
+
+均为「借鉴设计决策，代码自己实现」，未复制任何源码。

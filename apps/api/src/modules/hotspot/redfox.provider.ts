@@ -1,0 +1,372 @@
+import { Injectable } from '@nestjs/common';
+import {
+  BaseProvider,
+  ProviderError,
+  mapHttpStatus,
+  type Capability,
+  type InvokeContext,
+  type ProviderConfig,
+  type ProviderDescriptor,
+} from '@shuzi/contracts';
+import {
+  REDFOX_OK,
+  extractList,
+  extractTotal,
+  isInsufficientCredits,
+  toRankItem,
+  toWork,
+} from './redfox-normalize';
+
+/**
+ * 红狐数据（RedFox）Provider —— 热点追踪模块的数据源。
+ *
+ * 覆盖能力：
+ *  - hotspot.ranking    每日热榜（抖音 likesRank / 视频号 sphDailyHot）
+ *  - hotspot.works      赛道下的作品列表（抖音涨粉榜 / 视频号作品搜索）
+ *  - content.extract    链接提文案（视频号/抖音）
+ *
+ * 官方 API 文档：https://redfox.hk/apis
+ * 开源 skill 集：https://github.com/redfox-data/redfox-community
+ *
+ * 重要事实（实测 + 官方 skill 源码确认）：
+ * 1. **成功码是 2000**，不是 200。判断错了健康检查会永远失败。
+ * 2. **积分不足码是 3210 / 3201**，此时 data.cashierUrl 是充值链接。
+ * 3. 视频号作品搜索的字段名与抖音不同（description/nickname/favCount/forwardCount），
+ *    由 redfox-normalize.ts 统一翻译成契约字段。
+ * 4. topic 字段是 JSON 字符串，需要解析。
+ */
+@Injectable()
+export class RedFoxProvider extends BaseProvider {
+  readonly descriptor: ProviderDescriptor = {
+    id: 'redfox',
+    label: '红狐数据',
+    vendor: '红狐（redfox.hk）',
+    capabilities: ['hotspot.ranking', 'hotspot.works', 'content.extract'],
+    operations: {
+      'hotspot.ranking': ['dyDailyHot', 'sphDailyHot'],
+      'hotspot.works': ['sphAiFeed', 'sphSearchWork', 'dyWorksByCategory'],
+      'hotspot.categories': [],
+      'content.extract': ['sphExtractCopy', 'dyExtractCopy'],
+      'content.rewrite': [],
+      'llm.chat': [],
+      'tts.synthesize': [],
+      'tts.clone': [],
+      'asr.transcribe': [],
+      'image.generate': [],
+      'video.generate': [],
+      'avatar.render': [],
+      'video.compose': [],
+      'publish.video': [],
+      'storage.upload': [],
+    },
+    fields: [
+      {
+        key: 'apiKey',
+        label: 'API Key',
+        type: 'password',
+        required: true,
+        secret: true,
+        placeholder: 'ak_xxxxxxxx',
+        helpText:
+          '在 https://redfox.hk/settings/api-keys 注册获取，新用户有免费积分',
+      },
+      {
+        key: 'baseUrl',
+        label: 'API 域名',
+        type: 'text',
+        required: false,
+        defaultValue: 'https://redfox.hk',
+        helpText: '私有部署或代理时修改',
+      },
+    ],
+    docsUrl: 'https://redfox.hk/apis',
+    notes:
+      '按积分计费，调用热榜与作品查询会消耗积分；积分不足（code=3210）时平台会自动降级到备用数据源',
+    requiresPaidKey: true,
+  };
+
+  override async invoke(
+    operation: string,
+    input: unknown,
+    _ctx: InvokeContext & { config: ProviderConfig },
+  ): Promise<unknown> {
+    const opts = this.configOptions(_ctx);
+    const data = (input ?? {}) as Record<string, unknown>;
+
+    switch (operation) {
+      case 'dyDailyHot': {
+        const payload = await this.post(
+          opts,
+          '/story/api/dy/search/likesRank',
+          {
+            type: (data.category as string) ?? '全部',
+            startTime: data.date,
+            endTime: data.date,
+          },
+        );
+        return extractList(payload).map((item, i) => toRankItem(item, i));
+      }
+
+      case 'sphDailyHot': {
+        const payload = await this.post(
+          opts,
+          '/story/api/sph/search/likesRank',
+          {
+            type: (data.category as string) ?? '全部',
+            startTime: data.date,
+            endTime: data.date,
+          },
+        );
+        return extractList(payload).map(toRankItem);
+      }
+
+      case 'dyWorksByCategory': {
+        const payload = await this.post(
+          opts,
+          '/story/api/dyData/getDyRiseFansRank',
+          {
+            rank_type: (data.rankType as string) ?? 'day',
+            category: (data.category as string) ?? '全部',
+            top_n: (data.topN as number) ?? 50,
+          },
+        );
+        // 涨粉榜返回的是账号维度数据，不是作品 —— 明确返回空列表，
+        // 避免前端卡片拿到不匹配的字段。
+        return {
+          items: [],
+          total: extractList(payload).length,
+          notice: '抖音涨粉榜是账号维度数据，作品列表请用视频号作品搜索',
+        };
+      }
+
+      case 'sphAiFeed': {
+        // AI 作品流：字段最全（title/userName/shareCount/topic/gmtCreate），
+        // 是视频号作品列表的主数据源。
+        const payload = await this.post(
+          opts,
+          '/story/api/parseWork/querySphAiMsgs',
+          {
+            keyword: (data.keyword as string) ?? '',
+            pageNum: (data.page as number) ?? 1,
+            pageSize: (data.size as number) ?? 20,
+          },
+        );
+        return {
+          items: extractList(payload).map(toWork),
+          total: extractTotal(payload),
+        };
+      }
+
+      case 'sphSearchWork': {
+        const payload = await this.post(
+          opts,
+          '/story/api/sphAllData/searchWork',
+          {
+            // 官方参数名是 keyword（不是 key_word）
+            keyword: (data.keyword as string) ?? '',
+            sort: (data.sort as string) ?? '综合',
+            page: (data.page as number) ?? 1,
+            size: (data.size as number) ?? 20,
+          },
+        );
+        return {
+          items: extractList(payload).map(toWork),
+          total: extractTotal(payload),
+        };
+      }
+
+      case 'sphExtractCopy': {
+        return this.post(opts, '/story/api/cozeSkill/extractCopy', {
+          url: data.url,
+        });
+      }
+
+      case 'dyExtractCopy': {
+        return this.post(opts, '/story/api/cozeSkill/extractCopy', {
+          url: data.url,
+          source: 'douyin',
+        });
+      }
+
+      default:
+        throw new ProviderError(
+          'NOT_FOUND',
+          `红狐 Provider 不支持操作: ${operation}`,
+          this.descriptor.id,
+          'hotspot.ranking' as Capability,
+        );
+    }
+  }
+
+  override async healthCheck(
+    _operation: string,
+    ctx: InvokeContext & { config: ProviderConfig },
+  ): Promise<{ ok: boolean; detail?: string; balance?: string }> {
+    try {
+      const opts = this.configOptions(ctx);
+      // 用最便宜的接口探活（作品搜索 size=1）
+      const payload = await this.post(
+        opts,
+        '/story/api/sphAllData/searchWork',
+        { keyword: '测试', sort: '综合', page: 1, size: 1 },
+        { allowInsufficient: true },
+      );
+
+      const code = Number((payload as { code?: number }).code ?? 0);
+      if (isInsufficientCredits(code)) {
+        return {
+          ok: false,
+          detail: '积分不足，请到 https://redfox.hk/dashboard 充值',
+        };
+      }
+      if (code !== REDFOX_OK) {
+        return {
+          ok: false,
+          detail: (payload as { msg?: string }).msg ?? `上游返回 code=${code}`,
+        };
+      }
+      return { ok: true, detail: '连通正常' };
+    } catch (e) {
+      return {
+        ok: false,
+        detail: e instanceof Error ? e.message : String(e),
+      };
+    }
+  }
+
+  /** 估算成本：红狐按积分计费，这里给粗略量级 */
+  override estimateCost(
+    operation: string,
+  ): { amount: number; unit: string } | undefined {
+    const perCall: Record<string, number> = {
+      dyDailyHot: 10,
+      sphDailyHot: 10,
+      dyWorksByCategory: 20,
+      sphSearchWork: 5,
+      sphExtractCopy: 5,
+      dyExtractCopy: 5,
+    };
+    const credits = perCall[operation];
+    if (credits === undefined) return undefined;
+    return { amount: credits, unit: '积分' };
+  }
+
+  /** 从 ctx 里取配置 */
+  private configOptions(ctx: { config: ProviderConfig }): {
+    apiKey: string;
+    baseUrl: string;
+  } {
+    const opts = ctx.config.options as Record<string, unknown>;
+    const apiKey = String(opts.apiKey ?? '');
+    const baseUrl = String(opts.baseUrl ?? 'https://redfox.hk');
+    return { apiKey, baseUrl };
+  }
+
+  /**
+   * 调用红狐接口。
+   *
+   * 关键：判断业务状态码 `code`，不是 HTTP 状态码。
+   * 红狐的 code=2000 才是成功；3210/3201 是积分不足。
+   */
+  private async post(
+    opts: { apiKey: string; baseUrl: string },
+    path: string,
+    body: Record<string, unknown>,
+    options: { allowInsufficient?: boolean } = {},
+  ): Promise<unknown> {
+    if (!opts.apiKey) {
+      throw new ProviderError(
+        'CONFIG_MISSING',
+        '未配置红狐 API Key，请在「服务配置」中填写',
+        this.descriptor.id,
+      );
+    }
+
+    const controller = new AbortController();
+    // 上游超时收紧到 12 秒。
+    // 原来 30 秒太长了：主源卡住时，用户要干等 30 秒才等到降级源的结果。
+    // 12 秒足够正常调用返回，又能让降级链及时接管（热榜接口总预算 25 秒，
+    // 12 秒超时 + 降级源 8 秒仍在预算内）。
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const resp = await fetch(`${opts.baseUrl}${path}`, {
+        method: 'POST',
+        headers: {
+          'X-API-KEY': opts.apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ...body,
+          source: body.source ?? '视频号作品爬虫-GitHub',
+        }),
+        signal: controller.signal,
+      });
+
+      const text = await resp.text();
+
+      if (!resp.ok) {
+        throw new ProviderError(
+          mapHttpStatus(resp.status),
+          `红狐接口 ${path} 返回 HTTP ${resp.status}`,
+          this.descriptor.id,
+          undefined,
+          resp.status >= 500 || resp.status === 429,
+          text.slice(0, 500),
+        );
+      }
+
+      let payload: unknown;
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        throw new ProviderError(
+          'UPSTREAM_ERROR',
+          `红狐接口 ${path} 返回非 JSON 响应`,
+          this.descriptor.id,
+          undefined,
+          true,
+          text.slice(0, 300),
+        );
+      }
+
+      const code = Number(
+        (payload as { code?: number | string }).code ?? REDFOX_OK,
+      );
+
+      // 积分不足 —— 可重试（会触发降级到备用数据源）
+      if (isInsufficientCredits(code)) {
+        if (options.allowInsufficient) return payload;
+        const cashierUrl = (
+          (payload as { data?: { cashierUrl?: string } }).data ?? {}
+        ).cashierUrl;
+        throw new ProviderError(
+          'QUOTA_EXHAUSTED',
+          `红狐积分不足（code=${code}）${
+            cashierUrl ? `，充值链接：${cashierUrl}` : ''
+          }`,
+          this.descriptor.id,
+          undefined,
+          true,
+          payload,
+        );
+      }
+
+      // 业务失败
+      if (code !== REDFOX_OK) {
+        const msg = (payload as { msg?: string }).msg ?? `code=${code}`;
+        throw new ProviderError(
+          'UPSTREAM_ERROR',
+          `红狐接口 ${path} 返回错误：${msg}`,
+          this.descriptor.id,
+          undefined,
+          false,
+          payload,
+        );
+      }
+
+      return payload;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}

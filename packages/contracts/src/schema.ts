@@ -1,0 +1,507 @@
+/**
+ * 平台契约 Schema —— 前后端唯一真源。
+ *
+ * 所有对外数据结构都在这里用 Zod 定义一次：
+ *   后端  → schema.parse(input)  运行时校验
+ *   前端  → z.infer<typeof x>    静态类型
+ * 禁止在 apps/ 下重复定义接口类型（CI 会扫描拦截）。
+ */
+
+import { z } from 'zod';
+
+/* ────────────────────────── 能力清单 ────────────────────────── */
+
+/** 平台能力。新增能力必须同时更新前端配置表单的 schema 映射。 */
+export const CAPABILITIES = [
+  // —— 热点数据 ——
+  'hotspot.ranking', // 拉取某平台的每日热榜（带赛道分类维度）
+  'hotspot.works', // 拉取某赛道下的作品列表
+  'hotspot.categories', // 赛道分类词表（本地词表，不走外部 API）
+  'content.extract', // 链接提文案（视频/文章 → 文本）
+  'content.rewrite', // 文案改写/仿写
+  // —— 生成 ——
+  'llm.chat', // 通用对话/生成
+  'tts.synthesize', // 文本转语音
+  'tts.clone', // 音色克隆
+  'asr.transcribe', // 语音转文字
+  'image.generate', // 文生图
+  'video.generate', // 文生视频 / 图生视频
+  // —— 数字人（MVP 不启用，能力先预留，后期接回零改动）——
+  'avatar.render', // 形象渲染（口型驱动）
+  // —— 成片 ——
+  'video.compose', // 字幕/配乐/合成出片
+  // —— 分发 ——
+  'publish.video', // 发布到视频号/抖音/小红书等
+  'storage.upload', // 对象存储
+] as const;
+
+export const capabilitySchema = z.enum(CAPABILITIES);
+export type Capability = z.infer<typeof capabilitySchema>;
+
+/** 能力的中文展示名与分组，前端配置页与管线编辑器共用 */
+export const CAPABILITY_META = {
+  'hotspot.ranking': { label: '每日热榜', group: '热点数据' },
+  'hotspot.works': { label: '赛道作品', group: '热点数据' },
+  'hotspot.categories': { label: '赛道词表', group: '热点数据' },
+  'content.extract': { label: '链接提文案', group: '热点数据' },
+  'content.rewrite': { label: '文案改写', group: '热点数据' },
+  'llm.chat': { label: '通用生成', group: '生成' },
+  'tts.synthesize': { label: '语音合成', group: '生成' },
+  'tts.clone': { label: '音色克隆', group: '生成' },
+  'asr.transcribe': { label: '语音转写', group: '生成' },
+  'image.generate': { label: '文生图', group: '生成' },
+  'video.generate': { label: '文生视频', group: '生成' },
+  'avatar.render': { label: '数字人渲染', group: '数字人（预留）' },
+  'video.compose': { label: '合成出片', group: '成片' },
+  'publish.video': { label: '视频发布', group: '分发' },
+  'storage.upload': { label: '对象存储', group: '分发' },
+} as const satisfies Record<Capability, { label: string; group: string }>;
+
+/* ────────────────────────── Provider 契约 ────────────────────────── */
+
+/** 配置表单字段类型 —— 前端按此动态渲染，新增服务商前端零改动 */
+export const providerFieldTypeSchema = z.enum([
+  'text',
+  'password',
+  'textarea',
+  'select',
+  'switch',
+  'number',
+]);
+export type ProviderFieldType = z.infer<typeof providerFieldTypeSchema>;
+
+export const providerFieldSpecSchema = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  type: providerFieldTypeSchema,
+  required: z.boolean().optional(),
+  placeholder: z.string().optional(),
+  helpText: z.string().optional(),
+  options: z
+    .array(z.object({ label: z.string(), value: z.string() }))
+    .optional(),
+  /** password 类型：存的是密文，接口永不回传明文 */
+  secret: z.boolean().optional(),
+  defaultValue: z.unknown().optional(),
+});
+export type ProviderFieldSpec = z.infer<typeof providerFieldSpecSchema>;
+
+/** 运行时调用上下文 */
+export const invokeContextSchema = z.object({
+  /** 请求 ID，用于日志/链路追踪 */
+  requestId: z.string(),
+  userId: z.string(),
+  tenantId: z.string().optional(),
+  /** 显式指定本次使用哪个 Provider 配置（不传则走路由策略） */
+  providerConfigId: z.string().optional(),
+  timeoutMs: z.number().int().optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
+});
+export type InvokeContext = z.infer<typeof invokeContextSchema>;
+
+export const providerDescriptorSchema = z.object({
+  /** 唯一 id，形如 `redfox` / `deepseek` / `nls` */
+  id: z.string().min(1),
+  label: z.string().min(1),
+  vendor: z.string().min(1),
+  capabilities: z.array(capabilitySchema),
+  /** 同一能力下的细分操作名 */
+  operations: z.record(capabilitySchema, z.array(z.string())),
+  fields: z.array(providerFieldSpecSchema),
+  docsUrl: z.string().url().optional(),
+  /** 备注：计费方式、限流、是否需要实名 */
+  notes: z.string().optional(),
+  requiresPaidKey: z.boolean().optional(),
+});
+export type ProviderDescriptor = z.infer<typeof providerDescriptorSchema>;
+
+export const providerHealthSchema = z.object({
+  ok: z.boolean(),
+  checkedAt: z.string(),
+  detail: z.string().optional(),
+  balance: z.string().optional(),
+  /** 连续失败次数，达到阈值自动降权 */
+  consecutiveFailures: z.number().int().optional(),
+});
+export type ProviderHealth = z.infer<typeof providerHealthSchema>;
+
+export const providerConfigSchema = z.object({
+  id: z.string(),
+  providerId: z.string(),
+  /** 用户自定义名称，如「红狐-生产」/「红狐-备用」 */
+  name: z.string().min(1),
+  /** AES-256-GCM 密文，接口永不回传明文 */
+  encryptedSecrets: z.string(),
+  /** 非敏感配置（baseUrl / model / region）明文存 */
+  options: z.record(z.string(), z.unknown()),
+  enabledCapabilities: z.array(capabilitySchema),
+  /** 同一能力多配置时的优先级，数字越小越优先 */
+  priority: z.number().int().default(100),
+  enabled: z.boolean().default(true),
+  health: providerHealthSchema.optional(),
+  updatedAt: z.string(),
+});
+export type ProviderConfig = z.infer<typeof providerConfigSchema>;
+
+/** 配置接口对外返回的形态：secrets 只给掩码 */
+export const providerConfigViewSchema = providerConfigSchema
+  .omit({ encryptedSecrets: true })
+  .extend({
+    /** 每个密钥字段的掩码预览，如 { apiKey: 'ak_****3f2a' } */
+    secretMask: z.record(z.string(), z.string()).optional(),
+    /** 已配置的密钥字段名列表 */
+    secretKeys: z.array(z.string()).optional(),
+  });
+export type ProviderConfigView = z.infer<typeof providerConfigViewSchema>;
+
+/** 能力路由：某能力 → 降级链 */
+export const capabilityRouteSchema = z.object({
+  capability: capabilitySchema,
+  /** 依次尝试的 providerConfigId 列表 */
+  chain: z.array(z.string()),
+  failoverEnabled: z.boolean().default(true),
+});
+export type CapabilityRoute = z.infer<typeof capabilityRouteSchema>;
+
+/* ────────────────────────── 错误码 ────────────────────────── */
+
+export const PROVIDER_ERROR_CODES = [
+  'CONFIG_MISSING', // 未配置该能力的 Provider
+  'AUTH_FAILED', // key 无效/过期
+  'QUOTA_EXHAUSTED', // 额度用尽
+  'RATE_LIMITED', // 被限流
+  'UPSTREAM_ERROR', // 上游 5xx
+  'TIMEOUT',
+  'INVALID_ARGUMENT',
+  'NOT_FOUND',
+  'UNKNOWN',
+] as const;
+
+export const providerErrorCodeSchema = z.enum(PROVIDER_ERROR_CODES);
+export type ProviderErrorCode = z.infer<typeof providerErrorCodeSchema>;
+
+/** 统一错误响应体 —— 后端 filter 产出，前端拦截器消费 */
+export const apiErrorSchema = z.object({
+  code: providerErrorCodeSchema,
+  message: z.string(),
+  /** 上游原始错误，仅在非生产环境返回，便于调试 */
+  detail: z.unknown().optional(),
+  requestId: z.string().optional(),
+  /** 降级链中实际命中的配置，用于提示用户「已切到备用」 */
+  failoverTo: z.string().optional(),
+});
+export type ApiError = z.infer<typeof apiErrorSchema>;
+
+/* ────────────────────────── 热点追踪 ────────────────────────── */
+
+export const trackNodeSchema: z.ZodType<{
+  name: string;
+  label: string;
+  children?: Array<{ name: string; label: string; children?: unknown[] }>;
+}> = z.lazy(() =>
+  z.object({
+    name: z.string(),
+    label: z.string(),
+    children: z.array(trackNodeSchema).optional(),
+  }),
+);
+export type TrackNode = z.infer<typeof trackNodeSchema>;
+
+export const workSchema = z.object({
+  id: z.string(),
+  platform: z.string(),
+  track: z.string(),
+  title: z.string(),
+  author: z.string(),
+  authorFans: z.number().optional(),
+  coverUrl: z.string().optional(),
+  workUrl: z.string().optional(),
+  likeCount: z.number().int().default(0),
+  commentCount: z.number().int().default(0),
+  collectCount: z.number().int().default(0),
+  shareCount: z.number().int().default(0),
+  viewCount: z.number().int().default(0),
+  topics: z.array(z.string()).default([]),
+  publishedAt: z.string().optional(),
+});
+export type Work = z.infer<typeof workSchema>;
+
+export const rankItemSchema = z.object({
+  rank: z.number().int(),
+  title: z.string(),
+  author: z.string(),
+  authorFans: z.number().optional(),
+  likeCount: z.number().int().default(0),
+  commentCount: z.number().int().default(0),
+  shareCount: z.number().int().default(0),
+  workUrl: z.string().optional(),
+  /**
+   * 数据来源标识。
+   *
+   * 同一个能力可能有多个服务商（主源 + 降级源），
+   * 前端需要据此标注「这条是降级数据」，避免用户把
+   * 全网热搜误当成所选赛道的抖音榜单。
+   */
+  source: z.string().optional(),
+});
+export type RankItem = z.infer<typeof rankItemSchema>;
+
+export const WORK_SORT_MODES = [
+  'comprehensive',
+  'latest',
+  'most_liked',
+  'most_collected',
+] as const;
+export const workSortModeSchema = z.enum(WORK_SORT_MODES);
+export type WorkSortMode = z.infer<typeof workSortModeSchema>;
+
+/**
+ * query 参数专用的数字 schema。
+ *
+ * HTTP 的 query string 值永远是字符串 —— `?pageSize=3` 传进来是 `"3"`。
+ * 直接用 z.number() 会全部校验失败，所以这里做一次强制转换。
+ *
+ * 两种非法情况要区别对待：
+ *   - **格式非法**（空串、'abc'）→ 走默认值。用户手滑填错不该整个请求失败。
+ *   - **越界**（pageSize=999）→ 报错。数值本身合法但超出业务范围，要让调用方知道。
+ *
+ * 实现要点：默认值必须在 preprocess **内部**生效。
+ * Zod 4 的 .default() 放在 pipe 之后不生效 —— undefined 会在进入 pipe 时
+ * 就被 number 校验拦下，压根到不了 default。
+ *
+ * 用法：`page: intFromQuery(1)`
+ */
+const intFromQuery = (
+  fallback: number,
+  bounds?: { min?: number; max?: number },
+) =>
+  z.preprocess(
+    (v) => {
+      // key 完全缺失
+      if (v === undefined) return fallback;
+      if (typeof v === 'string') {
+        const n = Number(v);
+        // 格式非法 → 默认值
+        if (v.trim() === '' || Number.isNaN(n)) return fallback;
+        return n;
+      }
+      return v;
+    },
+    z
+      .number()
+      .int()
+      .refine((n) => bounds?.min === undefined || n >= bounds.min, {
+        message: `不能小于 ${bounds?.min}`,
+      })
+      .refine((n) => bounds?.max === undefined || n <= bounds.max, {
+        message: `不能大于 ${bounds?.max}`,
+      }),
+  );
+
+export const worksQuerySchema = z.object({
+  track: z.string().min(1),
+  platform: z.string().default('shipinhao'),
+  sort: workSortModeSchema.default('comprehensive'),
+  keyword: z.string().optional(),
+  page: intFromQuery(1, { min: 1 }),
+  pageSize: intFromQuery(20, { min: 1, max: 100 }),
+});
+export type WorksQuery = z.infer<typeof worksQuerySchema>;
+
+export const rankQuerySchema = z.object({
+  /**
+   * 热榜平台。默认抖音 —— 红狐目前未开放视频号热榜端点
+   * （实测 /story/api/sph/search/likesRank 返回 404）。
+   */
+  platform: z.string().default('douyin'),
+  track: z.string().default(''),
+  rankDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+});
+export type RankQuery = z.infer<typeof rankQuerySchema>;
+
+/** AI 解析生成文案：原文 → 结构拆解 → 改写稿 */
+/**
+ * AI 解析生成文案请求。
+ *
+ * `original` 是可选的：前端已经拿到作品 description 时直接传过来，
+ * 省一次上游提文案调用（也省红狐积分）。
+ * `workUrl` 在部分平台上拿不到真实链接，所以也放宽为可选。
+ */
+export const extractRequestSchema = z.object({
+  workUrl: z.string().optional(),
+  title: z.string().optional(),
+  original: z.string().optional(),
+});
+export type ExtractRequest = z.infer<typeof extractRequestSchema>;
+
+export const scriptSegmentSchema = z.object({
+  role: z.string(), // 钩子 / 痛点 / 观点 / 论证 / 升华 / 钩尾
+  text: z.string(),
+});
+export type ScriptSegment = z.infer<typeof scriptSegmentSchema>;
+
+export const extractResultSchema = z.object({
+  original: z.string(),
+  segments: z.array(scriptSegmentSchema),
+  rewritten: z.string(),
+  providerId: z.string().optional(),
+  cost: z.number().optional(),
+});
+export type ExtractResult = z.infer<typeof extractResultSchema>;
+
+/* ────────────────────────── 管线与生成 ────────────────────────── */
+
+export const pipelineStepSchema = z.object({
+  id: z.string().min(1),
+  /** 该步骤需要的能力，由路由链决定具体服务商 */
+  capability: capabilitySchema,
+  operation: z.string().min(1),
+  label: z.string().min(1),
+  input: z.record(z.string(), z.unknown()).default({}),
+  depends: z.array(z.string()).default([]),
+  /** 失败不阻断整条管线 */
+  optional: z.boolean().default(false),
+  /**
+   * 分段执行：把上游文本切段后逐段调用再拼接。
+   * 云端视频模型单次只出 5-10 秒，靠这个才能拼成长视频。
+   */
+  segment: z
+    .object({
+      /** 从哪个上游取文本，格式 {{steps.x.output}} */
+      from: z.string(),
+      splitBy: z.enum(['sentence', 'char']),
+      maxChars: z.number().int().optional(),
+      operation: z.string().optional(),
+    })
+    .optional(),
+});
+export type PipelineStep = z.infer<typeof pipelineStepSchema>;
+
+export const pipelineSchema = z.object({
+  id: z.string().min(1),
+  /** 展示名 */
+  label: z.string().min(1),
+  description: z.string().default(''),
+  /** 成本区间（元），用于前端展示与提交前预估 */
+  costRange: z.tuple([z.number(), z.number()]).optional(),
+  params: z.array(providerFieldSpecSchema).default([]),
+  steps: z.array(pipelineStepSchema).min(1),
+});
+export type Pipeline = z.infer<typeof pipelineSchema>;
+
+export const runPipelineRequestSchema = z.object({
+  pipelineId: z.string().min(1),
+  params: z.record(z.string(), z.unknown()).default({}),
+});
+export type RunPipelineRequest = z.infer<typeof runPipelineRequestSchema>;
+
+export const RUN_STATUSES = [
+  'pending',
+  'running',
+  'success',
+  'failed',
+] as const;
+export const runStatusSchema = z.enum(RUN_STATUSES);
+export type RunStatus = z.infer<typeof runStatusSchema>;
+
+export const stepProgressSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  status: runStatusSchema,
+  /** 实际命中的服务商配置名 */
+  providerLabel: z.string().optional(),
+  detail: z.string().optional(),
+  /** 分段生成进度，如 12/18 */
+  progress: z.number().int().optional(),
+  total: z.number().int().optional(),
+});
+export type StepProgress = z.infer<typeof stepProgressSchema>;
+
+export const runSchema = z.object({
+  runId: z.string(),
+  pipelineId: z.string(),
+  status: runStatusSchema,
+  steps: z.array(stepProgressSchema),
+  outputUrl: z.string().optional(),
+  error: apiErrorSchema.optional(),
+  cost: z.number().optional(),
+  startedAt: z.string(),
+  finishedAt: z.string().optional(),
+});
+export type Run = z.infer<typeof runSchema>;
+
+export const estimateRequestSchema = z.object({
+  pipelineId: z.string().min(1),
+  params: z.record(z.string(), z.unknown()).default({}),
+});
+export type EstimateRequest = z.infer<typeof estimateRequestSchema>;
+
+export const estimateResultSchema = z.object({
+  /** 预估成本（元） */
+  amount: z.number(),
+  /** 预估耗时（秒） */
+  durationSec: z.number(),
+  breakdown: z
+    .array(
+      z.object({
+        stepId: z.string(),
+        label: z.string(),
+        amount: z.number(),
+        note: z.string().optional(),
+      }),
+    )
+    .default([]),
+});
+export type EstimateResult = z.infer<typeof estimateResultSchema>;
+
+/* ────────────────────────── 成片任务 ────────────────────────── */
+
+export const composeJobSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: runStatusSchema,
+  durationSec: z.number().optional(),
+  coverUrl: z.string().optional(),
+  videoUrl: z.string().optional(),
+  cost: z.number().optional(),
+  pipelineId: z.string().optional(),
+  createdAt: z.string(),
+});
+export type ComposeJob = z.infer<typeof composeJobSchema>;
+
+/* ────────────────────────── SSE 事件 ────────────────────────── */
+
+export const sseEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('run.started'), runId: z.string() }),
+  z.object({
+    type: z.literal('step.progress'),
+    runId: z.string(),
+    step: stepProgressSchema,
+  }),
+  z.object({
+    type: z.literal('run.finished'),
+    runId: z.string(),
+    run: runSchema,
+  }),
+  z.object({ type: z.literal('ping'), ts: z.string() }),
+]);
+export type SseEvent = z.infer<typeof sseEventSchema>;
+
+/* ────────────────────────── 通用分页 ────────────────────────── */
+
+export const paginationSchema = z.object({
+  page: z.number().int().min(1),
+  pageSize: z.number().int().min(1),
+  total: z.number().int().min(0),
+});
+export type Pagination = z.infer<typeof paginationSchema>;
+
+export const pagedSchema = <T extends z.ZodTypeAny>(item: T) =>
+  z.object({
+    items: z.array(item),
+    pagination: paginationSchema,
+  });
+export type Paged<T> = { items: z.infer<T>[]; pagination: Pagination };

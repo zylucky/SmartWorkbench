@@ -1,0 +1,154 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// 服务商实例：一条 = 一套 key + 一组参数
+model ProviderConfig {
+  id       String   @id @default(uuid())
+  /// providerId：redfox / llm-openai-compat / cloud-tts / cloud-video ...
+  providerId String
+  /// 用户自定义名称：红狐-生产 / 红狐-备用
+  name     String
+  /// AES-256-GCM 密文，接口永不回传明文
+  encryptedSecrets String
+  /// 非敏感配置：baseUrl / model / region ...
+  options  Json     @default("{}")
+  /// 启用哪些能力
+  enabledCapabilities String[] @default([])
+  /// 同一能力多配置时的优先级，数字越小越优先
+  priority Int      @default(100)
+  enabled  Boolean  @default(true)
+  /// { ok, checkedAt, detail, consecutiveFailures }
+  health    Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([providerId])
+  @@map("provider_configs")
+}
+
+/// 能力路由：某能力 → 降级链
+model CapabilityRoute {
+  capability       String   @id
+  /// 有序的 provider_configs.id 数组
+  chain            String[]
+  failoverEnabled  Boolean  @default(true)
+  updatedAt        DateTime @updatedAt
+
+  @@map("capability_routes")
+}
+
+/// 渲染任务（视频生成/合成）
+model RenderJob {
+  id                String   @id @default(uuid())
+  userId            String
+  /// 能力名：video.generate / video.compose ...
+  capability        String
+  /// 实际使用的配置（降级后可能是链上的下一个）
+  providerConfigId  String?
+  /// pending / running / success / failed
+  status            String   @default("pending")
+  /// 幂等键，防重复提交
+  idempotencyKey    String?  @unique
+  input             Json?
+  output            Json?
+  error             Json?
+  /// 队列追踪
+  bullJobId         String?
+  attempts          Int      @default(0)
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([capability, createdAt])
+  @@map("render_jobs")
+}
+
+/// 素材与成片
+model Asset {
+  id        String   @id @default(uuid())
+  userId    String
+  /// script / voice / image / video / cover
+  kind      String
+  url       String
+  /// 时长、分辨率、大小等
+  meta      Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@index([userId, kind])
+  @@map("assets")
+}
+
+/// 热点作品（热点追踪模块的卡片数据源）
+model Content {
+  id           String   @id @default(uuid())
+  /// 平台：shipinhao / douyin / xiaohongshu ...
+  platform     String
+  /// 平台侧赛道名（中文，与 tracks.ts 一致）
+  track        String
+  title        String
+  author       String
+  authorFans   String?
+  coverUrl     String?
+  workUrl      String?
+  likeCount    Int      @default(0)
+  commentCount Int      @default(0)
+  collectCount Int      @default(0)
+  shareCount   Int      @default(0)
+  viewCount    Int      @default(0)
+  /// 话题标签
+  topics       String[] @default([])
+  publishedAt  DateTime?
+  /// 数据抓取时间（用于判断是否需要刷新）
+  fetchedAt    DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  @@index([platform, track, fetchedAt])
+  @@index([platform, likeCount])
+  @@map("contents")
+}
+
+/// 每日热榜快照（榜单日期维度）
+model RankingSnapshot {
+  id        String   @id @default(uuid())
+  platform  String
+  /// 榜单日期 YYYY-MM-DD
+  rankDate  String
+  track     String
+  /// 排名、标题、作者、各项互动数的快照
+  payload   Json
+  createdAt DateTime @default(now())
+
+  @@unique([platform, rankDate, track])
+  @@index([rankDate])
+  @@map("ranking_snapshots")
+}
+
+/// 调用审计：谁在何时调了哪个服务商、花了多少
+model ProviderCallLog {
+  id               String   @id @default(uuid())
+  userId           String
+  capability       String
+  providerId       String
+  providerConfigId String?
+  operation        String
+  requestId        String
+  /// 耗时（毫秒）
+  durationMs       Int
+  ok               Boolean
+  errorCode        String?
+  /// 上游返回的计费信息 / 积分消耗
+  cost             Json?
+  createdAt        DateTime @default(now())
+
+  @@index([capability, createdAt])
+  @@index([providerId, createdAt])
+  @@map("provider_call_logs")
+}

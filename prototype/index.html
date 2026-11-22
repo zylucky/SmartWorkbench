@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智能工作台 SMART WORKBENCH · 产品原型</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --panel-2: #fafbfc;
+    --line: rgba(0,0,0,.08);
+    --line-2: rgba(0,0,0,.14);
+    --text: #1c1f23;
+    --text-2: #5b6470;
+    --text-3: #8b95a1;
+    --accent: #185fa5;
+    --accent-soft: #e6f1fb;
+    --green: #0f6e56;
+    --green-soft: #e1f5ee;
+    --amber: #854f0b;
+    --amber-soft: #faeeda;
+    --red: #a32d2d;
+    --red-soft: #fcebeb;
+    --purple: #534ab7;
+    --purple-soft: #eeedfe;
+    --radius: 12px;
+    --radius-sm: 8px;
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font-family: inherit; font-size: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+  input, select, textarea { font-family: inherit; font-size: inherit; }
+  a { color: var(--accent); text-decoration: none; }
+
+  /* ===== 顶栏 ===== */
+  .topbar {
+    height: 52px; background: var(--panel); border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; padding: 0 16px; gap: 20px;
+    position: sticky; top: 0; z-index: 50;
+  }
+  .logo { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+  .logo-mark { flex-shrink: 0; display: block; }
+  .logo-text { line-height: 1.15; }
+  .logo-cn { font-size: 13px; font-weight: 500; letter-spacing: .3px; }
+  .logo-en { font-size: 8.5px; color: var(--text-3); letter-spacing: .9px; font-weight: 400; }
+  .nav { display: flex; gap: 2px; margin-left: 8px; }
+  .nav button {
+    padding: 6px 13px; border-radius: var(--radius-sm); color: var(--text-2);
+    font-size: 13px; transition: .14s; white-space: nowrap;
+  }
+  .nav button:hover { background: var(--panel-2); color: var(--text); }
+  .nav button.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .btn {
+    padding: 6px 13px; border-radius: var(--radius-sm); border: 1px solid var(--line-2);
+    font-size: 12px; transition: .14s; white-space: nowrap;
+  }
+  .btn:hover { background: var(--panel-2); border-color: var(--text-3); }
+  .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-primary:hover { background: #12508c; }
+  .btn-sm { padding: 4px 9px; font-size: 11px; }
+  .avatar {
+    width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 500;
+  }
+
+  /* ===== 页面容器 ===== */
+  .page { display: none; padding: 16px; }
+  .page.on { display: block; }
+
+  /* ===== 热点追踪：三栏 ===== */
+  .layout3 { display: grid; grid-template-columns: 208px 1fr 296px; gap: 14px; align-items: start; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .card-hd {
+    padding: 11px 14px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .card-hd h3 { font-size: 12px; font-weight: 500; }
+  .card-hd .sub { font-size: 11px; color: var(--text-3); }
+
+  /* 赛道树 */
+  .tracks { position: sticky; top: 68px; max-height: calc(100vh - 84px); overflow-y: auto; }
+  .track-group { padding: 10px 12px 4px; }
+  .track-group-title {
+    font-size: 10px; color: var(--text-3); letter-spacing: .6px; font-weight: 500;
+    padding: 0 4px 7px; text-transform: none;
+  }
+  .track-list { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; }
+  .track {
+    padding: 3px 9px; border-radius: 12px; font-size: 11px; color: var(--text-2);
+    background: var(--panel-2); border: 1px solid transparent; transition: .12s; cursor: pointer;
+  }
+  .track:hover { border-color: var(--line-2); color: var(--text); }
+  .track.on { background: var(--accent); color: #fff; font-weight: 500; }
+  .track.count::after { content: attr(data-c); color: var(--text-3); font-size: 10px; margin-left: 4px; }
+  .track.on.count::after { color: rgba(255,255,255,.7); }
+
+  /* 工具条 */
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .search {
+    flex: 1; display: flex; align-items: center; gap: 8px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 11px; height: 34px;
+  }
+  .search input { border: none; outline: none; flex: 1; background: none; font-size: 13px; }
+  .search svg { flex-shrink: 0; color: var(--text-3); }
+  .seg { display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+  .seg button { padding: 0 11px; height: 34px; font-size: 12px; color: var(--text-2); border-right: 1px solid var(--line); }
+  .seg button:last-child { border-right: none; }
+  .seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+
+  /* 作品网格 */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 12px; }
+  .work { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; transition: .16s; box-shadow: var(--shadow); }
+  .work:hover { border-color: var(--line-2); transform: translateY(-1px); }
+  .cover {
+    height: 118px; position: relative; display: flex; align-items: center; justify-content: center;
+    color: rgba(255,255,255,.9); font-size: 12px; overflow: hidden;
+  }
+  .cover.c1 { background: linear-gradient(135deg,#2c5f8a,#1a3d5c); }
+  .cover.c2 { background: linear-gradient(135deg,#8a5a2c,#5c3a1a); }
+  .cover.c3 { background: linear-gradient(135deg,#2c8a6a,#1a5c3a); }
+  .cover.c4 { background: linear-gradient(135deg,#5c2c8a,#3a1a5c); }
+  .cover.c5 { background: linear-gradient(135deg,#8a2c4a,#5c1a2c); }
+  .cover.c6 { background: linear-gradient(135deg,#2c8a8a,#1a5c5c); }
+  .cover-badge {
+    position: absolute; top: 7px; left: 7px; padding: 1px 7px; border-radius: 4px;
+    background: rgba(0,0,0,.42); color: #fff; font-size: 10px; backdrop-filter: blur(3px);
+  }
+  .cover-tag {
+    position: absolute; top: 7px; right: 7px; padding: 1px 7px; border-radius: 4px;
+    background: rgba(255,255,255,.16); color: #fff; font-size: 10px; backdrop-filter: blur(3px);
+  }
+  .cover-play {
+    width: 32px; height: 32px; border-radius: 50%; background: rgba(255,255,255,.2);
+    display: flex; align-items: center; justify-content: center; backdrop-filter: blur(3px);
+  }
+  .work-body { padding: 10px 11px 11px; }
+  .work-author { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+  .work-author .a-avatar {
+    width: 17px; height: 17px; border-radius: 50%; background: var(--panel-2);
+    display: flex; align-items: center; justify-content: center; font-size: 9px; color: var(--text-2);
+  }
+  .work-author .a-name { font-size: 11px; color: var(--text-2); }
+  .work-author .a-date { font-size: 10px; color: var(--text-3); margin-left: auto; }
+  .work-title {
+    font-size: 13px; font-weight: 500; line-height: 1.45; margin-bottom: 7px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .work-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+  .tag {
+    font-size: 10px; color: var(--accent); background: var(--accent-soft);
+    padding: 1px 6px; border-radius: 4px;
+  }
+  .metrics { display: flex; gap: 10px; font-size: 10px; color: var(--text-3); padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .metrics b { color: var(--text-2); font-weight: 500; }
+  .work-actions { display: flex; gap: 6px; padding-top: 8px; }
+  .work-actions .btn { flex: 1; text-align: center; }
+
+  /* 每日热榜 */
+  .hot { position: sticky; top: 68px; }
+  .rank-list { padding: 4px 0 8px; }
+  .rank {
+    display: flex; gap: 9px; padding: 8px 14px; align-items: flex-start;
+    border-bottom: 1px solid var(--line); cursor: pointer; transition: .12s;
+  }
+  .rank:last-child { border-bottom: none; }
+  .rank:hover { background: var(--panel-2); }
+  .rank-no {
+    width: 17px; height: 17px; border-radius: 4px; flex-shrink: 0; margin-top: 1px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 500; background: var(--panel-2); color: var(--text-3);
+  }
+  .rank.no1 { background: #fdecec; color: #c0392b; }
+  .rank.no2 { background: #fef4e6; color: #b7791f; }
+  .rank.no3 { background: #fdf3e3; color: #a0741a; }
+  .rank-body { min-width: 0; flex: 1; }
+  .rank-title { font-size: 12px; line-height: 1.45; margin-bottom: 3px; }
+  .rank-meta { display: flex; gap: 9px; font-size: 10px; color: var(--text-3); }
+  .rank-meta b { color: var(--text-2); font-weight: 500; }
+
+  /* ===== 弹窗 ===== */
+  .mask {
+    position: fixed; inset: 0; background: rgba(20,24,30,.42); z-index: 100;
+    display: none; align-items: center; justify-content: center; padding: 24px;
+    backdrop-filter: blur(2px);
+  }
+  .mask.on { display: flex; }
+  .modal {
+    background: var(--panel); border-radius: var(--radius); width: 100%; max-width: 760px;
+    max-height: 86vh; overflow: auto; box-shadow: 0 12px 48px rgba(0,0,0,.18);
+  }
+  .modal-hd { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
+  .modal-hd h3 { font-size: 14px; font-weight: 500; }
+  .modal-bd { padding: 18px; }
+  .modal-ft { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; }
+  .close { color: var(--text-3); font-size: 18px; line-height: 1; padding: 0 4px; }
+  .close:hover { color: var(--text); }
+
+  .sec-title { font-size: 11px; color: var(--text-3); font-weight: 500; margin-bottom: 8px; letter-spacing: .4px; }
+  .sec + .sec { margin-top: 18px; }
+  .box-p {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-sm);
+    padding: 11px 13px; font-size: 12px; line-height: 1.75;
+  }
+  .box-p .hl { background: var(--amber-soft); padding: 0 2px; border-radius: 2px; }
+  .box-p .hl-green { background: var(--green-soft); padding: 0 2px; border-radius: 2px; }
+  .struct-row { display: flex; gap: 8px; margin-bottom: 7px; align-items: flex-start; }
+  .struct-k {
+    flex-shrink: 0; width: 60px; font-size: 11px; color: var(--text-2);
+    background: var(--panel-2); border-radius: 4px; padding: 2px 7px; text-align: center;
+  }
+  .struct-v { font-size: 12px; line-height: 1.65; flex: 1; }
+
+  /* ===== 表单 ===== */
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field.full { grid-column: 1/-1; }
+  .field label { font-size: 11px; color: var(--text-2); font-weight: 500; }
+  .field label .req { color: var(--red); margin-left: 2px; }
+  .input, .select, .textarea {
+    border: 1px solid var(--line-2); border-radius: var(--radius-sm); padding: 7px 10px;
+    font-size: 13px; background: var(--panel); outline: none; transition: .14s; width: 100%;
+  }
+  .input:focus, .select:focus, .textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .textarea { resize: vertical; min-height: 72px; line-height: 1.6; }
+  .hint { font-size: 10px; color: var(--text-3); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    padding: 4px 11px; border-radius: 13px; border: 1px solid var(--line-2);
+    font-size: 12px; color: var(--text-2); transition: .12s;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+
+  /* ===== 管线 ===== */
+  .pipes { display: grid; grid-template-columns: repeat(auto-fit,minmax(210px,1fr)); gap: 11px; margin-bottom: 16px; }
+  .pipe {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 13px 14px; cursor: pointer; transition: .16s; box-shadow: var(--shadow);
+  }
+  .pipe:hover { border-color: var(--accent); }
+  .pipe.on { border-color: var(--accent); border-width: 1.5px; background: var(--accent-soft); }
+  .pipe h4 { font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+  .pipe p { font-size: 11px; color: var(--text-2); line-height: 1.55; margin-bottom: 9px; }
+  .pipe-cost { font-size: 10px; color: var(--text-3); }
+  .pipe-cost b { color: var(--green); font-weight: 500; }
+
+  /* 步骤条 */
+  .steps { display: flex; gap: 0; margin: 16px 0; overflow-x: auto; padding-bottom: 4px; }
+  .step { flex: 1; min-width: 132px; position: relative; padding-right: 22px; }
+  .step:not(:last-child)::after {
+    content: ''; position: absolute; right: 8px; top: 13px; width: 8px; height: 8px;
+    border-top: 1.5px solid var(--line-2); border-right: 1.5px solid var(--line-2);
+    transform: rotate(45deg);
+  }
+  .step-dot {
+    width: 26px; height: 26px; border-radius: 50%; background: var(--panel-2);
+    border: 1.5px solid var(--line-2); display: flex; align-items: center; justify-content: center;
+    font-size: 11px; color: var(--text-3); margin-bottom: 8px; position: relative; z-index: 1;
+  }
+  .step.done .step-dot { background: var(--green); border-color: var(--green); color: #fff; }
+  .step.run .step-dot { background: var(--accent); border-color: var(--accent); color: #fff; animation: pulse 1.2s infinite; }
+  .step.fail .step-dot { background: var(--red); border-color: var(--red); color: #fff; }
+  @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: .45 } }
+  .step-name { font-size: 12px; font-weight: 500; margin-bottom: 2px; }
+  .step-cap { font-size: 10px; color: var(--text-3); font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .step-prov { font-size: 10px; color: var(--text-2); margin-top: 3px; }
+  .step-note { font-size: 10px; color: var(--amber); margin-top: 2px; }
+
+  /* 成本条 */
+  .cost-bar {
+    display: flex; align-items: center; gap: 14px; padding: 11px 14px;
+    background: var(--amber-soft); border-radius: var(--radius-sm); font-size: 12px;
+  }
+  .cost-bar b { font-weight: 500; color: var(--amber); }
+  .cost-detail { font-size: 11px; color: var(--text-2); }
+
+  /* ===== 表格 ===== */
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th {
+    text-align: left; font-weight: 500; color: var(--text-3); font-size: 11px;
+    padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--panel-2);
+  }
+  td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--panel-2); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 10px; font-weight: 500; }
+  .pill.ok { background: var(--green-soft); color: var(--green); }
+  .pill.run { background: var(--accent-soft); color: var(--accent); }
+  .pill.warn { background: var(--amber-soft); color: var(--amber); }
+  .pill.err { background: var(--red-soft); color: var(--red); }
+  .pill.mute { background: var(--panel-2); color: var(--text-3); }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+  .muted { color: var(--text-3); }
+
+  /* Provider 卡片 */
+  .prov-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(272px,1fr)); gap: 11px; }
+  .prov { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 13px 14px; box-shadow: var(--shadow); }
+  .prov-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .prov h4 { font-size: 13px; font-weight: 500; }
+  .prov .vendor { font-size: 10px; color: var(--text-3); margin-top: 1px; }
+  .caps { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+  .cap {
+    font-size: 10px; font-family: ui-monospace, Menlo, Consolas, monospace;
+    background: var(--panel-2); color: var(--text-2); padding: 1px 6px; border-radius: 4px;
+  }
+  .prov-ft { display: flex; gap: 6px; align-items: center; padding-top: 9px; border-top: 1px solid var(--line); }
+  .prov-ft .btn { flex: 1; text-align: center; }
+
+  /* 路由链 */
+  .route { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .route-node {
+    padding: 4px 10px; border-radius: var(--radius-sm); background: var(--accent-soft);
+    color: var(--accent); font-size: 11px; font-weight: 500;
+  }
+  .route-arrow { color: var(--text-3); font-size: 12px; }
+
+  /* 空状态 */
+  .empty { text-align: center; padding: 46px 20px; color: var(--text-3); font-size: 12px; }
+  .toast {
+    position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(80px);
+    background: var(--text); color: #fff; padding: 9px 17px; border-radius: 20px; font-size: 12px;
+    transition: .25s; z-index: 200; box-shadow: 0 6px 22px rgba(0,0,0,.2);
+  }
+  .toast.on { transform: translateX(-50%) translateY(0); }
+  .toast.ok { background: var(--green); }
+  .toast.err { background: var(--red); }
+  .banner {
+    display: flex; align-items: center; gap: 9px; padding: 8px 13px; border-radius: var(--radius-sm);
+    background: var(--purple-soft); color: var(--purple); font-size: 11px; margin-bottom: 12px;
+  }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: rgba(0,0,0,.14); border-radius: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="logo">
+    <svg class="logo-mark" width="28" height="28" viewBox="0 0 28 28" fill="none" aria-label="智能工作台">
+      <rect x="0.5" y="0.5" width="27" height="27" rx="7.5" fill="#185FA5"/>
+      <rect x="6" y="6.5" width="4" height="15" rx="1.5" fill="#fff" fill-opacity=".42"/>
+      <rect x="11.5" y="6.5" width="10.5" height="6" rx="1.5" fill="#fff"/>
+      <rect x="11.5" y="14.5" width="4.6" height="7" rx="1.5" fill="#fff" fill-opacity=".72"/>
+      <rect x="17.4" y="14.5" width="4.6" height="7" rx="1.5" fill="#fff" fill-opacity=".42"/>
+    </svg>
+    <div class="logo-text">
+      <div class="logo-cn">智能工作台</div>
+      <div class="logo-en">SMART WORKBENCH</div>
+    </div>
+  </div>
+  <nav class="nav" id="nav">
+    <button class="on" data-p="hot">热点追踪</button>
+    <button data-p="gen">一站式生成</button>
+    <button data-p="comp">成片</button>
+    <button data-p="cfg">服务配置</button>
+  </nav>
+  <div class="top-right">
+    <button class="btn btn-primary" onclick="toast('进入「创作进阶」模式：可自定义管线与批量任务')">创作进阶</button>
+    <div class="avatar">张</div>
+  </div>
+</header>
+
+<!-- ══════════════ 热点追踪 ══════════════ -->
+<section class="page on" id="p-hot">
+  <div class="layout3">
+    <!-- 赛道树 -->
+    <aside class="card tracks">
+      <div class="card-hd">
+        <h3>赛道</h3>
+        <span class="sub">28 个</span>
+      </div>
+      <div id="trackTree"></div>
+    </aside>
+
+    <!-- 作品流 -->
+    <main>
+      <div class="toolbar">
+        <div class="search">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="q" placeholder="输入你关注的行业或话题" oninput="renderWorks()">
+        </div>
+        <div class="seg" id="sortSeg">
+          <button class="on" data-s="综合" onclick="setSort(this,'综合')">综合</button>
+          <button data-s="最新" onclick="setSort(this,'最新')">最新</button>
+          <button data-s="最多点赞" onclick="setSort(this,'最多点赞')">最多点赞</button>
+          <button data-s="最多收藏" onclick="setSort(this,'最多收藏')">最多收藏</button>
+        </div>
+      </div>
+      <div class="grid" id="works"></div>
+    </main>
+
+    <!-- 每日热榜 -->
+    <aside class="card hot">
+      <div class="card-hd">
+        <h3>每日热榜</h3>
+        <select class="select" style="width:auto;padding:3px 7px;font-size:11px" id="rankDate" onchange="renderRank()">
+          <option>榜单日期 2026-11-15</option>
+          <option>榜单日期 2026-11-14</option>
+          <option>榜单日期 2026-11-13</option>
+        </select>
+      </div>
+      <div class="rank-list" id="rankList"></div>
+    </aside>
+  </div>
+</section>
+
+<!-- ══════════════ 一站式生成 ══════════════ -->
+<section class="page" id="p-gen">
+  <div class="banner">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+    每一步只声明「要什么能力」，具体走哪个服务商由路由链决定，可在「服务配置」中随时更换。
+  </div>
+
+  <div class="pipes" id="pipes"></div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-hd"><h3>生成参数</h3><span class="sub" id="pipeName"></span></div>
+    <div class="modal-bd">
+      <div class="form-grid">
+        <div class="field">
+          <label>赛道</label>
+          <select class="select" id="fTrack"></select>
+        </div>
+        <div class="field">
+          <label>话题 / 选题<span class="req">*</span></label>
+          <input class="input" id="fTopic" value="9.9元咖啡价格战还能打多久" oninput="updateCost()">
+        </div>
+        <div class="field">
+          <label>风格</label>
+          <div class="chips" id="fStyle">
+            <button class="chip on" onclick="pickChip(this)">干货科普</button>
+            <button class="chip" onclick="pickChip(this)">情绪共鸣</button>
+            <button class="chip" onclick="pickChip(this)">故事叙述</button>
+            <button class="chip" onclick="pickChip(this)">观点辩论</button>
+            <button class="chip" onclick="pickChip(this)">带货种草</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>时长</label>
+          <div class="chips" id="fDur">
+            <button class="chip" onclick="pickChip(this)">30 秒</button>
+            <button class="chip on" onclick="pickChip(this)">60 秒</button>
+            <button class="chip" onclick="pickChip(this)">90 秒</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>发布平台</label>
+          <div class="chips" id="fPlat">
+            <button class="chip on" onclick="pickChip(this)">视频号</button>
+            <button class="chip" onclick="pickChip(this)">抖音</button>
+            <button class="chip" onclick="pickChip(this)">小红书</button>
+            <button class="chip" onclick="pickChip(this)">B 站</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>画幅</label>
+          <div class="chips" id="fRatio">
+            <button class="chip on" onclick="pickChip(this)">9:16 竖屏</button>
+            <button class="chip" onclick="pickChip(this)">16:9 横屏</button>
+            <button class="chip" onclick="pickChip(this)">1:1 方形</button>
+          </div>
+        </div>
+        <div class="field full">
+          <label>配音音色</label>
+          <div class="chips" id="fVoice">
+            <button class="chip on" onclick="pickChip(this)">温柔女声 · xiaoyun</button>
+            <button class="chip" onclick="pickChip(this)">沉稳男声 · sunny</button>
+            <button class="chip" onclick="pickChip(this)">活泼少年 · xiaoyi</button>
+            <button class="chip" onclick="pickChip(this)">克隆我的音色</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">
+      <h3>管线流程</h3>
+      <span class="sub" id="genStatus">未开始</span>
+    </div>
+    <div class="modal-bd">
+      <div class="steps" id="steps"></div>
+      <div class="cost-bar" id="costBar"></div>
+      <div style="display:flex;gap:8px;margin-top:14px">
+        <button class="btn" onclick="estimate()">预估费用</button>
+        <button class="btn btn-primary" id="runBtn" onclick="run()">开始生成</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════ 成片 ══════════════ -->
+<section class="page" id="p-comp">
+  <div class="toolbar">
+    <div class="seg" id="compSeg">
+      <button class="on" onclick="setComp(this,'全部')">全部</button>
+      <button onclick="setComp(this,'生成中')">生成中</button>
+      <button onclick="setComp(this,'已完成')">已完成</button>
+      <button onclick="setComp(this,'失败')">失败</button>
+    </div>
+    <div style="margin-left:auto;display:flex;gap:8px">
+      <button class="btn" onclick="toast('已按当前筛选条件导出 CSV')">导出</button>
+      <button class="btn btn-primary" onclick="go('gen')">新建生成</button>
+    </div>
+  </div>
+  <div class="card">
+    <table>
+      <thead><tr>
+        <th style="width:44%">作品</th><th>管线</th><th>状态</th><th>耗时</th><th>费用</th><th>创建时间</th><th style="width:150px">操作</th>
+      </tr></thead>
+      <tbody id="compRows"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ══════════════ 服务配置 ══════════════ -->
+<section class="page" id="p-cfg">
+  <div class="banner">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
+    密钥使用 AES-256-GCM 加密存储，接口永不回传明文。新增服务商只需在此配置，业务代码零改动。
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-hd"><h3>能力路由链</h3><span class="sub">上游异常时自动切换到下一个</span></div>
+    <div class="modal-bd" id="routes"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd"><h3>服务商</h3><span class="sub">点击卡片配置密钥与参数</span></div>
+    <div class="modal-bd">
+      <div class="prov-grid" id="provs"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════ 弹窗：AI解析生成文案 ══════════════ -->
+<div class="mask" id="mExtract">
+  <div class="modal">
+    <div class="modal-hd">
+      <h3>AI 解析生成文案</h3>
+      <button class="close" onclick="closeModal('mExtract')">×</button>
+    </div>
+    <div class="modal-bd">
+      <div class="sec">
+        <div class="sec-title">原文案（来源：视频号作品）</div>
+        <div class="box-p" id="exOriginal"></div>
+      </div>
+      <div class="sec">
+        <div class="sec-title">结构拆解</div>
+        <div class="box-p" id="exStruct"></div>
+      </div>
+      <div class="sec">
+        <div class="sec-title">改写稿（点击可重新生成）</div>
+        <div class="box-p" id="exRewrite"></div>
+        <div class="hint" style="margin-top:6px">由 llm.chat 能力生成 · 走 DeepSeek 生产链 → 通义备用链</div>
+      </div>
+    </div>
+    <div class="modal-ft">
+      <button class="btn" onclick="closeModal('mExtract')">取消</button>
+      <button class="btn" onclick="toast('已存入选题池')">存入选题池</button>
+      <button class="btn btn-primary" onclick="closeModal('mExtract');go('gen');toast('已带入生成参数')">用这条文案去生成</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════ 弹窗：Provider 配置 ══════════════ -->
+<div class="mask" id="mProv">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-hd">
+      <h3 id="pvTitle">配置服务商</h3>
+      <button class="close" onclick="closeModal('mProv')">×</button>
+    </div>
+    <div class="modal-bd">
+      <div class="form-grid" id="pvForm"></div>
+      <div class="sec" style="margin-top:16px">
+        <div class="sec-title">已配置的实例</div>
+        <table><tbody id="pvInst"></tbody></table>
+      </div>
+    </div>
+    <div class="modal-ft">
+      <button class="btn" onclick="closeModal('mProv')">取消</button>
+      <button class="btn" onclick="toast('连通正常 · 余额充足')">测试连通性</button>
+      <button class="btn btn-primary" onclick="saveProv()">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ═══════════ Mock 数据 ═══════════ */
+const TRACK_GROUPS = [
+  { g:'热门内容赛道', items:['小红书','财商理财','二次元','身体健康','居家装修','数码科技','科普普及'] },
+  { g:'生活方式赛道', items:['旅行','美食','动物','明星娱乐','汽车','亲子','达人'] },
+  { g:'垂直行业赛道', items:['三农','潮流运动','游戏','生活记录','体育','舞蹈才艺','情感'] },
+  { g:'综合创作赛道', items:['日常娱乐','影视','音乐','情绪造型','健康医疗','综艺'] },
+  { g:'个人成长',     items:['个人成长'] },
+];
+
+const WORKS = [
+  { t:'9.9元咖啡价格战还能打多久', a:'小霸王', d:'11-15', tk:['#热点趋势','#财商理财'], c:'c1', k:'视频',
+    m:['点赞 12.4w','互动 3.1w','评论 8621','收藏 5.2w','分享 2.8w','浏览 87.3w'] },
+  { t:'手冲咖啡入门到底要买哪些器具', a:'咖啡不加班', d:'11-15', tk:['#居家装修','#生活记录'], c:'c2', k:'视频',
+    m:['点赞 8.9w','互动 2.2w','评论 5412','收藏 4.1w','分享 1.6w','浏览 52.7w'] },
+  { t:'社区小咖啡店为什么越开越小', a:'小爆观察家', d:'11-14', tk:['#财商理财','#本地生活'], c:'c3', k:'视频',
+    m:['点赞 7.6w','互动 1.9w','评论 4388','收藏 3.3w','分享 1.4w','浏览 41.2w'] },
+  { t:'年轻人开始流行「早C晚T」', a:'养生局', d:'11-15', tk:['#身体健康','#科普普及'], c:'c4', k:'图文',
+    m:['点赞 6.2w','互动 1.5w','评论 3201','收藏 2.8w','分享 1.1w','浏览 33.5w'] },
+  { t:'家用磨豆机百元档和千元档差在哪', a:'测评老王', d:'11-13', tk:['#数码科技','#居家装修'], c:'c5', k:'视频',
+    m:['点赞 5.8w','互动 1.4w','评论 2874','收藏 2.5w','分享 986','浏览 28.9w'] },
+  { t:'中式茶咖成了咖啡店新卷点', a:'小爆观察家', d:'11-15', tk:['#财商理财','#餐饮'], c:'c6', k:'视频',
+    m:['点赞 5.1w','互动 1.2w','评论 2540','收藏 2.2w','分享 872','浏览 25.4w'] },
+  { t:'霸王龙华沙转场挑战，AI 一键完成', a:'视觉工厂', d:'11-15', tk:['#热点趋势','#二次元'], c:'c4', k:'视频',
+    m:['点赞 4.7w','互动 1.1w','评论 1987','收藏 1.9w','分享 763','浏览 22.1w'] },
+  { t:'周末城市漫步路线推荐', a:'散步指南', d:'11-14', tk:['#旅行','#生活记录'], c:'c3', k:'图文',
+    m:['点赞 3.9w','互动 9802','评论 1654','收藏 1.7w','分享 621','浏览 18.6w'] },
+];
+
+const RANKS = [
+  { t:'国产动画电影票房破20亿', l:'38.2w', c:'1.9w', s:'4.7w', f:'1280w' },
+  { t:'手冲咖啡入门到底要买哪些器具', l:'12.4w', c:'8621', s:'2.8w', f:'980w' },
+  { t:'9.9元咖啡价格战还能打多久', l:'11.8w', c:'7320', s:'2.5w', f:'860w' },
+  { t:'社区小咖啡店为什么越开越小', l:'9.6w', c:'6588', s:'2.1w', f:'740w' },
+  { t:'年轻人开始流行「早C晚T」', l:'8.7w', c:'5201', s:'1.8w', f:'620w' },
+  { t:'家用磨豆机百元档和千元档差在哪', l:'7.2w', c:'4388', s:'1.5w', f:'580w' },
+  { t:'AI 一键生成短视频，普通人也能做IP', l:'6.8w', c:'3902', s:'1.3w', f:'510w' },
+  { t:'大学生开始整顿职场穿搭', l:'5.9w', c:'3201', s:'1.1w', f:'440w' },
+];
+
+const PIPES = [
+  { id:'one_stop_speech', n:'一键口播成片', d:'从选题直接产出可发布的口播短视频', c:'¥12 ~ 36 / 条', steps:[
+    {n:'写稿',c:'llm.chat',p:'DeepSeek 生产'},{n:'配音',c:'tts.synthesize',p:'阿里云 NLS'},{n:'画面',c:'video.generate',p:'Seedance 2.0'},
+    {n:'字幕',c:'asr.transcribe',p:'FunASR 本地'},{n:'合成',c:'video.compose',p:'FFmpeg'} ] },
+  { id:'replicate_viral', n:'爆款复刻成片', d:'粘贴对标链接，拆解结构后生成同款', c:'¥12 ~ 36 / 条', steps:[
+    {n:'提文案',c:'content.extract',p:'红狐数据'},{n:'改写',c:'content.rewrite',p:'DeepSeek 生产'},{n:'配音',c:'tts.synthesize',p:'阿里云 NLS'},
+    {n:'画面',c:'video.generate',p:'Seedance 2.0'},{n:'合成',c:'video.compose',p:'FFmpeg'} ] },
+  { id:'mixcut_batch', n:'素材混剪批量出片', d:'从本地素材库检索画面并混剪，成本最低', c:'≈ ¥0.07 / 条', steps:[
+    {n:'写稿',c:'llm.chat',p:'DeepSeek 生产'},{n:'配音',c:'tts.synthesize',p:'阿里云 NLS'},{n:'匹配素材',c:'video.compose',p:'AutoClip + FunClip'},{n:'合成',c:'video.compose',p:'FFmpeg'} ] },
+  { id:'article_to_video', n:'图文转视频', d:'把长文或公众号文章转成口播短视频', c:'≈ ¥1 ~ 3 / 条', steps:[
+    {n:'提文案',c:'content.extract',p:'红狐数据'},{n:'大纲',c:'llm.chat',p:'DeepSeek 生产'},{n:'脚本',c:'llm.chat',p:'DeepSeek 生产'},
+    {n:'配音',c:'tts.synthesize',p:'阿里云 NLS'},{n:'图文合成',c:'video.compose',p:'FFmpeg'} ] },
+];
+
+const PROVS = [
+  { id:'redfox', n:'红狐数据', v:'红狐（redfox.hk）', caps:['hotspot.ranking','hotspot.works','content.extract'], paid:true,
+    fields:[{k:'apiKey',l:'API Key',t:'password',req:true,ph:'ak_xxxxxxxx',h:'在 redfox.hk 注册获取，新用户有免费积分'},
+            {k:'baseUrl',l:'API 域名',t:'text',def:'https://redfox.hk'}],
+    insts:[{n:'红狐-生产',mask:'ak_****3f2a',ok:true}] },
+  { id:'llm-openai-compat', n:'大模型（OpenAI 兼容）', v:'DeepSeek / 通义 / 智谱 / Kimi / Ollama', caps:['llm.chat','content.rewrite'], paid:true,
+    fields:[{k:'apiKey',l:'API Key',t:'password',req:true,ph:'sk-xxxxxxxx'},
+            {k:'baseUrl',l:'Base URL',t:'text',def:'https://api.deepseek.com/v1'},
+            {k:'model',l:'模型',t:'text',def:'deepseek-chat',h:'DeepSeek: deepseek-chat ｜ 通义: qwen-plus'}],
+    insts:[{n:'DeepSeek-生产',mask:'sk-****a91c',ok:true},{n:'通义-备用',mask:'sk-****7b02',ok:true}] },
+  { id:'cloud-tts', n:'语音合成（云端）', v:'阿里云 NLS / 火山 / Minimax', caps:['tts.synthesize','tts.clone'], paid:true,
+    fields:[{k:'apiKey',l:'API Key',t:'password',req:true},{k:'appId',l:'AppId',t:'text',req:false,h:'阿里云 NLS 必填'},{k:'defaultVoice',l:'默认音色',t:'text',def:'xiaoyun'}],
+    insts:[{n:'阿里云NLS-生产',mask:'ak-****8d3e',ok:true}] },
+  { id:'cloud-video', n:'云端视频生成', v:'Seedance / 通义万相 / MiniMax', caps:['video.generate'], paid:true,
+    fields:[{k:'apiKey',l:'API Key',t:'password',req:true},{k:'model',l:'模型',t:'select',def:'seedance-2.0',
+             opts:[['Seedance 2.0（火山）','seedance-2.0'],['通义万相 2.5','wan2.5'],['MiniMax Video','minimax-video'],['Replicate 聚合','replicate']]}],
+    insts:[{n:'Seedance-生产',mask:'sk-****c442',ok:true}] },
+  { id:'funasr', n:'语音识别（本地）', v:'modelscope/FunASR', caps:['asr.transcribe'], paid:false,
+    fields:[{k:'baseUrl',l:'服务地址',t:'text',def:'http://localhost:10095'}],
+    insts:[{n:'FunASR-本地',mask:'—',ok:true}] },
+  { id:'mediacrawler', n:'自建采集（兜底）', v:'MediaCrawler（仅内部自用）', caps:['hotspot.works'], paid:false,
+    fields:[{k:'workDir',l:'工作目录',t:'text',def:'E:/Desktop/shuzi/storage/crawler'}],
+    insts:[{n:'自建-兜底',mask:'—',ok:false}] },
+];
+
+const ROUTES = [
+  { c:'hotspot.ranking',   chain:['红狐-生产','自建-兜底'] },
+  { c:'hotspot.works',     chain:['红狐-生产','自建-兜底'] },
+  { c:'content.extract',   chain:['红狐-生产'] },
+  { c:'llm.chat',          chain:['DeepSeek-生产','通义-备用'] },
+  { c:'content.rewrite',   chain:['DeepSeek-生产','通义-备用'] },
+  { c:'tts.synthesize',    chain:['阿里云NLS-生产'] },
+  { c:'asr.transcribe',    chain:['FunASR-本地'] },
+  { c:'video.generate',    chain:['Seedance-生产'] },
+  { c:'video.compose',     chain:['FFmpeg'] },
+  { c:'publish.video',     chain:['social-auto-upload'] },
+];
+
+const COMPS = [
+  { t:'9.9元咖啡价格战还能打多久', p:'一键口播成片', s:'已完成', d:'6分12秒', c:'¥18.40', t2:'11-15 14:22' },
+  { t:'社区小咖啡店为什么越开越小', p:'素材混剪批量出片', s:'已完成', d:'1分48秒', c:'¥0.07', t2:'11-15 11:07' },
+  { t:'家用磨豆机百元档和千元档差在哪', p:'一键口播成片', s:'生成中', d:'进行中 · 画面 12/18', c:'¥12.10', t2:'11-15 15:40' },
+  { t:'年轻人开始流行「早C晚T」', p:'图文转视频', s:'已完成', d:'3分02秒', c:'¥1.86', t2:'11-14 16:31' },
+  { t:'霸王龙华沙转场挑战', p:'爆款复刻成片', s:'失败', d:'文案解析超时', c:'¥0.02', t2:'11-14 09:18' },
+  { t:'大学生开始整顿职场穿搭', p:'素材混剪批量出片', s:'已完成', d:'1分33秒', c:'¥0.06', t2:'11-13 18:44' },
+];
+
+const EXTRACT = {
+  original: '你有没有发现，今年街边<span class="hl">9块9</span>的咖啡，一天能卖出<span class="hl">3000杯</span>。\n以前一杯拿铁卖三十，现在九块九，差价去哪了？\n<span class="hl">答案藏在供应链里。</span>\n过去咖啡豆要经过五次转手，每层加价三成。现在产地直采，中间商被砍掉，豆子成本直接压到两块。\n但便宜不等于赚钱。瑞幸咖啡一年卖出 <span class="hl">16亿杯</span>，靠的不是便宜，是<span class="hl">优惠券补贴 + 高频复购</span>。\n九块九能撑多久？<span class="hl">看补贴什么时候停。</span>',
+  struct: [
+    ['钩子','用具体数字制造反差：价格 + 销量，3 秒内建立信息密度'],
+    ['痛点','抛出核心疑问「差价去哪了」，制造信息缺口'],
+    ['观点','给出反直觉答案「藏在供应链里」，转折点'],
+    ['论证','两个论据：五层转手加价 30% / 产地直采压到两块，用数字支撑'],
+    ['升华','从单品拉到行业，16 亿杯销量 + 优惠券机制'],
+    ['钩尾','把判断标准抛给观众「看补贴什么时候停」，引导评论区讨论'],
+  ],
+  rewrite: '一杯咖啡从<span class="hl-green">30块</span>打到<span class="hl-green">9块9</span>，一天卖3000杯。\n这事儿真正吓人的不是便宜，是<span class="hl-green">便宜还能活</span>。\n过去一杯拿铁要走五手，每手加价三成，豆子成本就吃掉大半。现在产地直采，豆子成本压到两块。\n<span class="hl-green">成本降了，钱去哪了？</span>\n答案在补贴里。瑞幸一年卖16亿杯，靠的不是9块9，是<span class="hl-green">券 + 复购</span>。\n所以问题从来不是「谁最便宜」，而是<span class="hl-green">谁能把补贴烧成习惯</span>。\n9块9能撑到什么时候，看的不是咖啡店，是<span class="hl-green">补贴什么时候停</span>。',
+};
+
+/* ═══════════ 状态 ═══════════ */
+let curTrack = '小红书', curSort = '综合', curPipe = 0, compFilter = '全部', provIdx = 0;
+
+/* ═══════════ 渲染 ═══════════ */
+function go(p){
+  document.querySelectorAll('.page').forEach(e=>e.classList.toggle('on', e.id==='p-'+p));
+  document.querySelectorAll('#nav button').forEach(e=>e.classList.toggle('on', e.dataset.p===p));
+  window.scrollTo(0,0);
+}
+
+function renderTrackTree(){
+  const counts = {'小红书':8,'财商理财':6,'二次元':4,'身体健康':3,'居家装修':5,'数码科技':4,'科普普及':3,
+    '旅行':6,'美食':7,'动物':2,'明星娱乐':3,'汽车':2,'亲子':2,'达人':1,'三农':4,'潮流运动':2,'游戏':5,
+    '生活记录':6,'体育':2,'舞蹈才艺':2,'情感':7,'日常娱乐':5,'影视':4,'音乐':3,'情绪造型':2,'健康医疗':3,'综艺':2,'个人成长':4};
+  document.getElementById('trackTree').innerHTML = TRACK_GROUPS.map(g=>`
+    <div class="track-group">
+      <div class="track-group-title">${g.g}</div>
+      <div class="track-list">${g.items.map(t=>`<button class="track ${t===curTrack?'on':''} count" data-c="${counts[t]||0}" onclick="pickTrack(this,'${t}')">${t}</button>`).join('')}</div>
+    </div>`).join('');
+}
+
+function pickTrack(el,t){ curTrack=t; renderTrackTree(); renderWorks(); toast('已切换到「'+t+'」赛道'); }
+function setSort(el,s){ curSort=s; document.querySelectorAll('#sortSeg button').forEach(e=>e.classList.toggle('on',e===el)); renderWorks(); }
+
+function renderWorks(){
+  const q = (document.getElementById('q').value||'').trim();
+  let list = WORKS.filter(w => !q || w.t.includes(q) || w.a.includes(q) || w.tk.some(t=>t.includes(q)));
+  if(curSort==='最多点赞') list = list.slice().sort((a,b)=>parseFloat(b.m[0].replace(/[^0-9.]/g,''))-parseFloat(a.m[0].replace(/[^0-9.]/g,'')));
+  if(curSort==='最多收藏') list = list.slice().sort((a,b)=>parseFloat(b.m[3].replace(/[^0-9.]/g,''))-parseFloat(a.m[3].replace(/[^0-9.]/g,'')));
+  document.getElementById('works').innerHTML = list.length ? list.map((w,i)=>`
+    <article class="work">
+      <div class="cover ${w.c}">
+        <div class="cover-badge">${w.k}</div>
+        <div class="cover-tag">#热点趋势</div>
+        <div class="cover-play"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></div>
+      </div>
+      <div class="work-body">
+        <div class="work-author">
+          <div class="a-avatar">${w.a[0]}</div>
+          <div class="a-name">${w.a}</div>
+          <div class="a-date">${w.d}</div>
+        </div>
+        <h4 class="work-title">${w.t}</h4>
+        <div class="work-tags">${w.tk.map(t=>`<span class="tag">${t}</span>`).join('')}</div>
+        <div class="metrics">${w.m.slice(0,3).map(m=>`<span>${m}</span>`).join('')}</div>
+        <div class="metrics" style="border:none;padding-top:0">${w.m.slice(3).map(m=>`<span>${m}</span>`).join('')}</div>
+        <div class="work-actions">
+          <button class="btn btn-sm" onclick="toast('打开原作品（视频号链接）')">打开作品</button>
+          <button class="btn btn-sm btn-primary" onclick="openExtract('${w.t.replace(/'/g,"")}')">AI解析生成文案</button>
+        </div>
+      </div>
+    </article>`).join('') : '<div class="empty">没有匹配的作品，换个关键词试试</div>';
+}
+
+function renderRank(){
+  document.getElementById('rankList').innerHTML = RANKS.map((r,i)=>`
+    <div class="rank" onclick="toast('查看：${r.t}')">
+      <div class="rank-no ${i<3?'no'+(i+1):''}">${i+1}</div>
+      <div class="rank-body">
+        <div class="rank-title">${r.t}</div>
+        <div class="rank-meta"><span>点赞 <b>${r.l}</b></span><span>评论 <b>${r.c}</b></span><span>分享 <b>${r.s}</b></span><span>粉丝 <b>${r.f}</b></span></div>
+      </div>
+    </div>`).join('');
+}
+
+function renderPipes(){
+  document.getElementById('pipes').innerHTML = PIPES.map((p,i)=>`
+    <div class="pipe ${i===curPipe?'on':''}" onclick="pickPipe(${i})">
+      <h4>${p.n}</h4>
+      <p>${p.d}</p>
+      <div class="pipe-cost">预估 <b>${p.c}</b></div>
+    </div>`).join('');
+  document.getElementById('pipeName').textContent = PIPES[curPipe].n;
+  renderSteps('idle');
+  updateCost();
+}
+
+function pickPipe(i){ curPipe=i; renderPipes(); }
+
+function renderSteps(state){
+  const p = PIPES[curPipe];
+  document.getElementById('steps').innerHTML = p.steps.map((s,i)=>{
+    let cls='';
+    if(state==='run'){ if(i<2) cls='done'; else if(i===2) cls='run'; }
+    else if(state==='done') cls='done';
+    else if(state==='fail' && i===3) cls='fail';
+    const mark = cls==='done'?'✓':(i+1);
+    const note = (state==='run'&&i===2)?'<div class="step-note">生成中 12/18 段</div>':'';
+    return `<div class="step ${cls}">
+      <div class="step-dot">${mark}</div>
+      <div class="step-name">${s.n}</div>
+      <div class="step-cap">${s.c}</div>
+      <div class="step-prov">${s.p}</div>${note}
+    </div>`;
+  }).join('');
+  document.getElementById('genStatus').textContent =
+    state==='run'?'运行中':'状态：'+(state==='done'?'已完成':state==='fail'?'第 4 步失败':'未开始');
+}
+
+function updateCost(){
+  const p = PIPES[curPipe];
+  const dur = document.querySelector('#fDur .chip.on')?.textContent||'60 秒';
+  const secs = parseInt(dur)||60;
+  const chars = secs*5;
+  const segs = Math.max(1, Math.ceil(chars/25));
+  let amount, detail;
+  if(p.id==='one_stop_speech'||p.id==='replicate_viral'){
+    amount = (segs*0.72).toFixed(2); detail=`LLM ¥0.01 + TTS ¥0.06 + 文生视频 ${segs} 段 × ¥0.72 + 合成 ¥0`;
+  } else if(p.id==='mixcut_batch'){
+    amount = '0.07'; detail='LLM ¥0.01 + TTS ¥0.06 + 素材库检索 ¥0 + 合成 ¥0';
+  } else {
+    amount = '1.86'; detail='LLM ¥0.02 + TTS ¥0.06 + 生图 ¥1.78 + 合成 ¥0';
+  }
+  document.getElementById('costBar').innerHTML =
+    `<div><b>预估费用 ¥${amount}</b> · ${p.id==='mixcut_batch'?'混剪':p.id==='article_to_video'?'图文':'云端画面'} ${p.id==='mixcut_batch'||p.id==='article_to_video'?'1 段':segs+' 段'}</div>
+     <div class="cost-detail">${detail}</div>`;
+}
+
+function pickChip(el){ el.parentElement.querySelectorAll('.chip').forEach(e=>e.classList.remove('on')); el.classList.add('on'); updateCost(); }
+
+function estimate(){ toast('已按当前参数重新计算费用'); updateCost(); }
+
+function run(){
+  const btn = document.getElementById('runBtn');
+  btn.disabled=true; btn.textContent='生成中…';
+  renderSteps('run');
+  let i=0;
+  const timer = setInterval(()=>{
+    i++;
+    if(i>=4){ clearInterval(timer); btn.disabled=false; btn.textContent='开始生成'; renderSteps('done'); toast('成片已生成，可在「成片」页查看','ok'); }
+  }, 1100);
+}
+
+/* 成片 */
+function setComp(el,f){ compFilter=f; document.querySelectorAll('#compSeg button').forEach(e=>e.classList.toggle('on',e===el)); renderComp(); }
+function renderComp(){
+  const list = COMPS.filter(c=>compFilter==='全部'||c.s===compFilter);
+  document.getElementById('compRows').innerHTML = list.map(c=>{
+    const pill = c.s==='已完成'?'ok':c.s==='生成中'?'run':c.s==='失败'?'err':'mute';
+    return `<tr>
+      <td><div style="font-weight:500">${c.t}</div><div class="muted" style="font-size:10px">${c.p}</div></td>
+      <td class="muted">${c.p}</td>
+      <td><span class="pill ${pill}">${c.s}</span></td>
+      <td class="muted">${c.d}</td>
+      <td class="mono">${c.c}</td>
+      <td class="muted">${c.t2}</td>
+      <td>
+        <button class="btn btn-sm" onclick="toast('预览：${c.t}')">预览</button>
+        <button class="btn btn-sm" onclick="toast('已打包下载')">下载</button>
+        <button class="btn btn-sm" onclick="toast('已投递到发布队列')">发布</button>
+      </td></tr>`;
+  }).join('');
+}
+
+/* 服务配置 */
+function renderRoutes(){
+  document.getElementById('routes').innerHTML = ROUTES.map(r=>`
+    <div style="display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)">
+      <div class="mono" style="width:170px;color:var(--text)">${r.c}</div>
+      <div class="route">${r.chain.map((c,i)=>`${i?'<span class="route-arrow">→</span>':''}<span class="route-node">${c}</span>`).join('')}</div>
+      <div style="margin-left:auto"><button class="btn btn-sm" onclick="toast('编辑路由链')">编辑</button></div>
+    </div>`).join('');
+}
+
+function renderProvs(){
+  document.getElementById('provs').innerHTML = PROVS.map((p,i)=>`
+    <div class="prov">
+      <div class="prov-hd">
+        <div><h4>${p.n}</h4><div class="vendor">${p.v}</div></div>
+        <span class="pill ${p.insts.some(x=>x.ok)?'ok':p.insts.some(x=>!x.ok)?'err':'mute'}">${p.insts.some(x=>x.ok)?'正常':p.insts.some(x=>!x.ok)?'异常':'未配置'}</span>
+      </div>
+      <div class="caps">${p.caps.map(c=>`<span class="cap">${c}</span>`).join('')}</div>
+      ${p.paid?'<div class="hint" style="margin-bottom:8px">需付费 Key</div>':'<div class="hint" style="margin-bottom:8px">本地部署 · 免费</div>'}
+      <div class="prov-ft">
+        <button class="btn btn-sm" onclick="openProv(${i})">配置</button>
+        <button class="btn btn-sm" onclick="toast('连通正常')">连通性测试</button>
+      </div>
+    </div>`).join('');
+}
+
+function openProv(i){
+  provIdx=i; const p=PROVS[i];
+  document.getElementById('pvTitle').textContent='配置 · '+p.n;
+  document.getElementById('pvForm').innerHTML = p.fields.map(f=>`
+    <div class="field ${f.t==='textarea'||f.k==='model'?'full':''}">
+      <label>${f.l}${f.req?'<span class="req">*</span>':''}</label>
+      ${f.t==='select'
+        ? `<select class="select">${f.opts.map(o=>`<option>${o[0]}</option>`).join('')}</select>`
+        : `<input class="input" type="${f.t||'text'}" placeholder="${f.ph||''}" value="${f.def||''}">`}
+      ${f.h?`<div class="hint">${f.h}</div>`:''}
+    </div>`).join('');
+  document.getElementById('pvInst').innerHTML = p.insts.length? p.insts.map(x=>`
+    <tr><td>${x.n}</td><td class="mono">${x.mask}</td>
+    <td><span class="pill ${x.ok?'ok':'err'}">${x.ok?'正常':'异常'}</span></td>
+    <td><button class="btn btn-sm" onclick="toast('已测试')">测试</button></td></tr>`).join('')
+    : '<tr><td class="muted">尚未配置实例</td></tr>';
+  document.getElementById('mProv').classList.add('on');
+}
+function saveProv(){ closeModal('mProv'); toast('已保存，建议执行一次连通性测试','ok'); }
+
+/* 文案解析 */
+function openExtract(title){
+  document.getElementById('exOriginal').innerHTML = EXTRACT.original.replace(/\n/g,'<br>');
+  document.getElementById('exStruct').innerHTML = EXTRACT.struct.map(s=>
+    `<div class="struct-row"><div class="struct-k">${s[0]}</div><div class="struct-v">${s[1]}</div></div>`).join('');
+  document.getElementById('exRewrite').innerHTML = EXTRACT.rewrite.replace(/\n/g,'<br>');
+  document.getElementById('mExtract').classList.add('on');
+}
+
+function closeModal(id){ document.getElementById(id).classList.remove('on'); }
+
+let toastTimer;
+function toast(msg,type){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.className='toast on '+(type||'');
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('on'),2200);
+}
+
+/* init */
+document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>go(b.dataset.p));
+document.getElementById('fTrack').innerHTML = TRACK_GROUPS.flatMap(g=>g.items).map(t=>`<option>${t}</option>`).join('');
+renderTrackTree(); renderWorks(); renderRank(); renderPipes(); renderComp(); renderRoutes(); renderProvs();
+</script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+# 基础设施：Postgres + Redis + MinIO
+#
+# 说明：本方案 MVP **不含数字人**，因此**不需要 GPU、不需要 nvidia-container-toolkit**。
+# 视频画面来自文生视频 API（见 apps/api/src/modules/generation），本机零 GPU 依赖。
+#
+# 启动：docker compose -f deploy/docker-compose.yml up -d
+# 校验：docker compose -f deploy/docker-compose.yml config
+#
+# 镜像地址说明：默认用官方镜像名，由 Docker 的 registry-mirrors 加速器兜底
+# （已配置 ~/.docker/daemon.json）。若某台机器没配加速器，
+# 可用 DOCKER_REGISTRY 环境变量指定代理前缀：
+#   DOCKER_REGISTRY=docker.m.daocloud.io/ docker compose -f deploy/docker-compose.yml up -d
+services:
+  postgres:
+    image: ${DOCKER_REGISTRY:-}library/postgres:16-alpine
+    container_name: shuzi-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shuzi
+      POSTGRES_PASSWORD: shuzi_dev_password
+      POSTGRES_DB: shuzi
+      TZ: Asia/Shanghai
+    ports:
+      - '5432:5432'
+    volumes:
+      - shuzi-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U shuzi -d shuzi']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: ${DOCKER_REGISTRY:-}library/redis:7-alpine
+    container_name: shuzi-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass shuzi_redis_pass
+    ports:
+      - '6379:6379'
+    volumes:
+      - shuzi-redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-a', 'shuzi_redis_pass', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: ${DOCKER_REGISTRY:-}minio/minio:latest
+    container_name: shuzi-minio
+    restart: unless-stopped
+    # 可选：对象存储不是 MVP 硬依赖。
+    #
+    # 成片产物默认落在本地工作目录（ComposeProvider 的 upload 是本地实现），
+    # 只有要接对象存储（成片归档 / 多机共享）时才需要它。
+    # 启用：docker compose --profile object-storage up -d
+    #
+    # 注意：minio/minio 是第三方命名空间，国内镜像加速器一般只代理
+    # library/* 官方镜像，拉不到时需要自备镜像或改用云厂商 OSS/COS。
+    profiles: ['object-storage']
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: shuzi
+      MINIO_ROOT_PASSWORD: shuzi_minio_pass
+    ports:
+      - '9000:9000' # S3 API
+      - '9001:9001' # 控制台
+    volumes:
+      - shuzi-miniodata:/data
+    healthcheck:
+      test: ['CMD', 'mc', 'ready', 'local']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ────────────────────────────────────────────────────────────
+  # 可选：本地 ASR / TTS（纯 CPU 可跑，不占 GPU）
+  # 需要时：docker compose --profile local-ai up -d
+  # ────────────────────────────────────────────────────────────
+  funasr:
+    image: ${DOCKER_REGISTRY:-}modelscope/funasr:latest
+    container_name: shuzi-funasr
+    restart: unless-stopped
+    profiles: ['local-ai']
+    environment:
+      MODELSCOPE_CACHE: /models
+      TZ: Asia/Shanghai
+    volumes:
+      - ./funasr/models:/models
+    ports:
+      - '10095:10095'
+
+volumes:
+  shuzi-pgdata:
+  shuzi-redisdata:
+  shuzi-miniodata:

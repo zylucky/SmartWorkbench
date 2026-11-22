@@ -1,0 +1,148 @@
+import {
+  type ArgumentsHost,
+  Catch,
+  type ExceptionFilter,
+  HttpException,
+  HttpStatus,
+  Logger,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { ProviderError } from '@shuzi/contracts';
+import type { ApiError, ProviderErrorCode } from '@shuzi/contracts';
+
+/**
+ * 统一异常过滤器。
+ *
+ * 目标：前端只需按 `code` 分支，不解析文案、不区分异常类型。
+ * 上游 401 → AUTH_FAILED、402 → QUOTA_EXHAUSTED、429 → RATE_LIMITED、5xx → UPSTREAM_ERROR。
+ *
+ * 注意：生产环境不返回 `detail`，避免泄漏上游响应体（含对方的内部信息）。
+ */
+@Catch()
+export class AllExceptionsFilter implements ExceptionFilter {
+  private readonly logger = new Logger(AllExceptionsFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const ctx = host.switchToHttp();
+    const res = ctx.getResponse<Response>();
+    const req = ctx.getRequest<Request>();
+
+    const { code, message, status, detail } = this.normalize(exception);
+    const requestId = (req as Request & { requestId?: string }).requestId;
+
+    if (status >= 500) {
+      this.logger.error(
+        `${req.method} ${req.url} → ${status} ${code}: ${message}`,
+        exception instanceof Error ? exception.stack : undefined,
+      );
+    } else {
+      this.logger.warn(
+        `${req.method} ${req.url} → ${status} ${code}: ${message}`,
+      );
+    }
+
+    const body: ApiError = {
+      code,
+      message,
+      ...(detail !== undefined && process.env.NODE_ENV !== 'production'
+        ? { detail }
+        : {}),
+      ...(requestId ? { requestId } : {}),
+    };
+
+    res.status(status).json(body);
+  }
+
+  private normalize(exception: unknown): {
+    code: ProviderErrorCode;
+    message: string;
+    status: number;
+    detail?: unknown;
+  } {
+    if (exception instanceof ProviderError) {
+      return {
+        code: exception.code,
+        message: exception.message,
+        status: this.statusOf(exception.code),
+        detail: exception.upstreamDetail,
+      };
+    }
+
+    if (exception instanceof HttpException) {
+      const status = exception.getStatus();
+      const payload = exception.getResponse();
+      const msg =
+        typeof payload === 'string'
+          ? payload
+          : ((payload as { message?: string | string[] })?.message ??
+            exception.message);
+      return {
+        code: this.codeOfStatus(status),
+        message: Array.isArray(msg) ? msg.join('; ') : msg,
+        status,
+      };
+    }
+
+    // Zod 校验管道抛出的参数错误 → INVALID_ARGUMENT（400）
+    if (
+      exception instanceof Error &&
+      /参数校验失败|Invalid input|Invalid string|expected .*, received/.test(
+        exception.message,
+      )
+    ) {
+      return {
+        code: 'INVALID_ARGUMENT',
+        message: exception.message,
+        status: HttpStatus.BAD_REQUEST,
+        detail: exception.stack,
+      };
+    }
+
+    if (exception instanceof Error) {
+      return {
+        code: 'UNKNOWN',
+        message: exception.message || '服务内部错误',
+        status: HttpStatus.INTERNAL_SERVER_ERROR,
+        detail: exception.stack,
+      };
+    }
+
+    return {
+      code: 'UNKNOWN',
+      message: '服务内部错误',
+      status: HttpStatus.INTERNAL_SERVER_ERROR,
+    };
+  }
+
+  /** 错误码 → HTTP 状态码 */
+  private statusOf(code: ProviderErrorCode): number {
+    switch (code) {
+      case 'CONFIG_MISSING':
+        return HttpStatus.PRECONDITION_FAILED;
+      case 'AUTH_FAILED':
+        return HttpStatus.UNAUTHORIZED;
+      case 'QUOTA_EXHAUSTED':
+        return HttpStatus.PAYMENT_REQUIRED;
+      case 'RATE_LIMITED':
+        return HttpStatus.TOO_MANY_REQUESTS;
+      case 'TIMEOUT':
+        return HttpStatus.GATEWAY_TIMEOUT;
+      case 'INVALID_ARGUMENT':
+        return HttpStatus.BAD_REQUEST;
+      case 'NOT_FOUND':
+        return HttpStatus.NOT_FOUND;
+      default:
+        return HttpStatus.BAD_GATEWAY;
+    }
+  }
+
+  private codeOfStatus(status: number): ProviderErrorCode {
+    if (status === 400) return 'INVALID_ARGUMENT';
+    if (status === 401 || status === 403) return 'AUTH_FAILED';
+    if (status === 402) return 'QUOTA_EXHAUSTED';
+    if (status === 404) return 'NOT_FOUND';
+    if (status === 429) return 'RATE_LIMITED';
+    if (status >= 500) return 'UPSTREAM_ERROR';
+    return 'UNKNOWN';
+  }
+}

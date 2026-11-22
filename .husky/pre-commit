@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# 提交前检查：ESLint + Prettier + 类型检查
+# 由 lint-staged 驱动（见根 package.json 的 lint-staged 配置）
+
+pnpm exec lint-staged

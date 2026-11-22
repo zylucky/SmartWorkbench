@@ -1,0 +1,50 @@
+/* 全局基础样式 */
+
+:root {
+  --sw-primary: #2b5aed;
+  --sw-border: #e5e6eb;
+  --sw-text-1: #1f2329;
+  --sw-text-2: #646a73;
+  --sw-text-3: #8f959e;
+  --sw-bg: #f5f7fa;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--sw-bg);
+  color: var(--sw-text-1);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 滚动条：细一点，不抢视觉 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d0d3d9;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b9bdc5;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Element Plus 细节对齐 */
+.el-button + .el-button {
+  margin-left: 8px;
+}
+
+.el-radio-button__inner {
+  font-size: 12px;
+}

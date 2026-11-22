@@ -1,0 +1,75 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 环境变量（绝不入库）
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# 构建产物
+dist/
+build/
+*.tsbuildinfo
+
+# tsc/tsup 在源码目录留下的中间产物
+packages/*/src/**/*.js
+packages/*/src/**/*.js.map
+apps/*/src/**/*.js
+apps/*/src/**/*.js.map
+
+# 日志
+logs/
+*.log
+npm-debug.log*
+yarn-error.log*
+
+# Prisma
+apps/api/generated/
+
+# Prisma 迁移文件**必须入库** ——
+# 忽略它的话，团队其他人拉下代码无法复现数据库结构，
+# 只能靠 `prisma db push` 硬怼，字段一改就全乱。
+# 这里只忽略本地生成物，不忽略 migrations/。
+
+# 测试与覆盖率
+coverage/
+*.tsbuildinfo
+
+# Playwright 产物
+apps/web/playwright-report/
+apps/web/test-results/
+apps/web/e2e/.screenshots/
+# 失败用例的 trace / 快照：落在 e2e 目录下，且可能含页面内容（含接口返回数据）
+apps/web/e2e/.output/
+apps/web/e2e/**/trace.zip
+apps/web/e2e/**/error-context.md
+
+# 编辑器
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+
+# 模型权重与素材缓存（体积大，不入库）
+apps/api/storage/
+deploy/duix/models/
+deploy/duix/config/
+uploads/
+
+# 根目录的成片工作区与素材库
+# （示例素材由应用启动时自动生成，不属于源码）
+storage/
+
+# 旧版组件存档（只在迁移期保留，不入库）
+.archive/
+
+# Python 产物（vendor 下的参考脚本）
+__pycache__/
+*.pyc
+*.pyo
+
+# 本地工具产物
+rf2.json.tmp
+*.tmp

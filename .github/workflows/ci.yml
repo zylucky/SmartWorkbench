@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feature/**', 'fix/**']
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 固定 pnpm 版本，避免不同机器装出不同依赖树
+  PNPM_VERSION: 10.14.0
+  NODE_VERSION: 22.22.2
+
+jobs:
+  lint:
+    name: Lint & 类型检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: ESLint
+        run: pnpm lint
+
+      - name: Prettier 检查
+        run: pnpm format:check
+
+      - name: 类型检查
+        run: pnpm typecheck
+
+  test:
+    name: 单元测试 + 集成测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: 构建契约包
+        run: pnpm --filter @shuzi/contracts build
+
+      - name: 运行测试
+        run: pnpm test
+
+  e2e:
+    name: 端到端 + 样式回归
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: 构建契约包
+        run: pnpm --filter @shuzi/contracts build
+
+      - name: 安装浏览器
+        run: pnpm --filter @shuzi/web exec playwright install --with-deps chromium
+
+      - name: 启动后端
+        run: |
+          pnpm --filter @shuzi/contracts build
+          pnpm --filter @shuzi/api build
+          node apps/api/dist/main.js &
+          npx wait-on http://localhost:3000/api/v1/health/live --timeout 60000
+
+      - name: 运行端到端与样式测试
+        run: pnpm test:e2e
+        env:
+          E2E_BASE_URL: http://127.0.0.1:5173
+
+      - name: 上传样式截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: style-screenshots
+          path: apps/web/e2e/.screenshots/
+          retention-days: 7
+
+  build:
+    name: 构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: 构建全部包
+        run: pnpm build
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: |
+            apps/api/dist
+            apps/web/dist
+            packages/contracts/dist
+          retention-days: 7
+
+  security:
+    name: 安全与许可扫描
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: 依赖漏洞审计
+        run: pnpm audit --audit-level=high || true
+
+      - name: 许可扫描（拦截 GPL/AGPL 进入 apps/）
+        run: |
+          pnpm licenses list --prod --json > licenses.json || true
+          node -e "
+            const fs = require('fs');
+            if (!fs.existsSync('licenses.json')) { console.log('无 licenses.json，跳过'); process.exit(0); }
+            const data = JSON.parse(fs.readFileSync('licenses.json', 'utf8'));
+            const banned = ['AGPL-3.0', 'AGPL-3.0-only', 'GPL-3.0', 'GPL-3.0-only', 'GPL-2.0'];
+            let hit = false;
+            for (const [name, info] of Object.entries(data)) {
+              const lic = (info.licenses || []).join(',');
+              if (banned.some((b) => lic.includes(b))) {
+                console.error('发现受限许可依赖: ' + name + ' → ' + lic);
+                hit = true;
+              }
+            }
+            if (hit) { console.error('请改用 MIT / Apache-2.0，或以独立进程方式调用'); process.exit(1); }
+            console.log('许可扫描通过');
+          "
