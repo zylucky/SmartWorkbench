@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 /**
@@ -26,6 +26,41 @@ const WINDOWS_COMMON_PATHS = [
 ];
 
 /**
+ * 确认二进制**可执行**（不只是存在）。
+ *
+ * ## 为什么不能只查存在
+ *
+ * `@ffprobe-installer/ffprobe` 里的二进制是 **postinstall 脚本解压出来的**，
+ * 执行位由那个脚本加上。而 `pnpm deploy --prod` 只拷文件、**不跑生命周期脚本**，
+ * 于是容器里的 ffprobe 权限是 `-rw-r--r--` —— 文件在，但 spawn 直接 EACCES。
+ *
+ * 这个坑很隐蔽：探测逻辑「找到了路径」不报错，真正用到时才崩。
+ * （`@ffmpeg-installer/ffmpeg` 反而没这问题 —— 它的 tarball 里就是 755。）
+ *
+ * 所以这里多做一步：发现没有执行位就自己补上。
+ * 容器里文件属主就是运行用户（Dockerfile 做了 chown），chmod 有权限。
+ */
+function ensureExecutable(filePath: string): boolean {
+  if (!existsSync(filePath)) return false;
+
+  // Windows 没有执行位概念
+  if (process.platform === 'win32') return true;
+
+  try {
+    accessSync(filePath, constants.X_OK);
+    return true;
+  } catch {
+    try {
+      chmodSync(filePath, 0o755);
+      accessSync(filePath, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+/**
  * 解析 npm 静态包里的二进制路径。
  *
  * 难点：编译后的代码在 `apps/api/dist/` 下，
@@ -49,7 +84,7 @@ function fromNpmPackage(pkg: string): string | undefined {
     try {
       const require = createRequire(join(base, 'noop.js'));
       const mod = require(pkg) as { path?: string };
-      if (mod?.path && existsSync(mod.path)) return mod.path;
+      if (mod?.path && ensureExecutable(mod.path)) return mod.path;
     } catch {
       // 这个路径下找不到，继续下一个
     }
@@ -65,7 +100,7 @@ function fromPath(binName: string): string | undefined {
     if (!dir) continue;
     for (const ext of exts) {
       const candidate = join(dir, binName + ext);
-      if (existsSync(candidate)) return candidate;
+      if (ensureExecutable(candidate)) return candidate;
     }
   }
   return undefined;
@@ -77,7 +112,7 @@ function fromCommonPaths(binName: string): string | undefined {
     if (!dir) continue;
     for (const ext of process.platform === 'win32' ? ['.exe', ''] : ['']) {
       const candidate = join(dir, binName + ext);
-      if (existsSync(candidate)) return candidate;
+      if (ensureExecutable(candidate)) return candidate;
     }
   }
   return undefined;
@@ -96,7 +131,7 @@ export function resolveBinaryPath(
 ): string | undefined {
   // 1. 环境变量
   const fromEnv = process.env[envKey];
-  if (fromEnv && existsSync(fromEnv)) return fromEnv;
+  if (fromEnv && ensureExecutable(fromEnv)) return fromEnv;
 
   // 2. npm 静态包
   const fromPkg = fromNpmPackage(npmPkg);

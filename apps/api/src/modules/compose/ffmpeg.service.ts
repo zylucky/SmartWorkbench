@@ -128,10 +128,18 @@ export class FfmpegService {
       const out = await this.run(this.probePath, ['-version']);
       const first = out.stdout.split('\n')[0] ?? '';
       return { ok: true, detail: first.trim() };
-    } catch {
+    } catch (e) {
+      // 路径是绝对路径 = 探测找到了但跑不起来（通常是权限不足），
+      // 这跟「压根没装」是两回事，给的提示必须区分开。
+      const looksResolved =
+        this.probePath.includes('/') || this.probePath.includes('\\');
+      const reason = e instanceof Error ? e.message : String(e);
       return {
         ok: false,
-        detail: `未找到 ffmpeg/ffprobe。\n${FFMPEG_INSTALL_GUIDE}`,
+        detail: looksResolved
+          ? `已找到 ffprobe（${this.probePath}）但无法执行：${reason}\n` +
+            `多半是执行位缺失，可执行 chmod +x "${this.probePath}" 后重试。`
+          : `未找到 ffmpeg/ffprobe。\n${FFMPEG_INSTALL_GUIDE}`,
       };
     }
   }

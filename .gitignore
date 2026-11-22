@@ -33,6 +33,10 @@ yarn-error.log*
 # Prisma
 apps/api/generated/
 
+# 编译产物：seed.ts 编译出的 seed.js（Docker 构建时生成）
+apps/api/prisma/seed.js
+apps/api/prisma/seed.js.map
+
 # Prisma 迁移文件**必须入库** ——
 # 忽略它的话，团队其他人拉下代码无法复现数据库结构，
 # 只能靠 `prisma db push` 硬怼，字段一改就全乱。

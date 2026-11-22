@@ -31,6 +31,10 @@ export class EnvProviderBootstrap {
   async bootstrap(): Promise<void> {
     // 免 Key 的降级源先建 —— 不依赖任何环境变量，保证热榜永远有第二条链
     await this.bootstrapPublicHotList();
+    // 内置的本地合成也要自动建一份配置 ——
+    // 否则 video.compose / storage.upload 这两个能力会因为「没有任何配置记录」
+    // 而直接报 CONFIG_MISSING，连本地零配置出片都做不到。
+    await this.bootstrapLocalCompose();
     await this.bootstrapRedFox();
 
     // 其余付费服务商：环境变量有值就自动建一份配置。
@@ -172,6 +176,46 @@ export class EnvProviderBootstrap {
 
     await this.registry.upsertConfig(config);
     this.logger.log('已创建公开热榜降级配置（免 Key，优先级 20）');
+  }
+
+  /**
+   * 为内置的「本地合成（FFmpeg）」Provider 自动建一份配置。
+   *
+   * ## 为什么需要
+   *
+   * Provider 中枢的路由链是从**配置记录**里解析的（`resolveChain` → `listConfigs`），
+   * 哪怕这个 Provider 是代码里内置的、根本不需要 Key —— 没有配置记录就等于
+   * 「该能力没有服务商」，调用直接抛 CONFIG_MISSING。
+   *
+   * 这个坑的表现很隐蔽：配置页里能看到「本地合成」这个服务商，
+   * 但 `video.compose` 能力却报「尚未配置任何服务商」。
+   *
+   * 公开热榜（public-hotlist）当初也是踩了同样的坑，已经补上；
+   * 这里把本地合成一起补齐 —— 两者都是「零配置就应该能用」的内置能力。
+   */
+  private async bootstrapLocalCompose(): Promise<void> {
+    const existing = this.registry
+      .listConfigs('local-compose')
+      .find((c) => c.enabled && c.enabledCapabilities.length > 0);
+    if (existing) {
+      this.logger.log(`已存在本地合成配置「${existing.name}」，跳过自动创建`);
+      return;
+    }
+
+    const config = {
+      id: 'local-compose-default',
+      providerId: 'local-compose',
+      name: '本地合成-默认（FFmpeg）',
+      encryptedSecrets: '',
+      options: {},
+      enabledCapabilities: ['video.compose', 'storage.upload'] as Capability[],
+      priority: 10,
+      enabled: true,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await this.registry.upsertConfig(config);
+    this.logger.log('已创建本地合成默认配置（内置 FFmpeg，优先级 10）');
   }
 
   /**

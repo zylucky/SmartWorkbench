@@ -259,21 +259,119 @@ curl -s http://127.0.0.1:8080/api/v1/health
 | 镜像 | 体积 | 说明 |
 |---|---|---|
 | `shuzi/web` | ~80 MB | nginx + 静态产物，无 Node 攻击面 |
-| `shuzi/api` | ~3 GB | 见下 |
+| `shuzi/api` | ~1.5 GB | 见下 |
 
-API 镜像偏大的原因：为了能在**运行期**执行 `prisma migrate deploy`，
-运行时带了 Prisma CLI（它是 devDependency，不在生产依赖集里），
-连带把构建期的完整 `.pnpm` 存储也拷了进去。
+#### API 镜像里到底装了什么
 
-要瘦身有两个方向（当前未做，部署不受影响）：
+实测拆解（容器内 `du`）：
 
-1. 把 `prisma` 从 devDependencies 挪到 dependencies —— 这样 `pnpm deploy --prod`
-   会自动带上 CLI，就不用拷整个 `.pnpm`
-2. 迁移改成独立的运维步骤（在一台带源码的机器上跑），运行镜像就彻底不需要 CLI
+| 内容 | 体积 | 运行必需 |
+|---|---|---|
+| Node 运行时 + 系统库（`/usr`） | 227 MB | ✅ |
+| 生产依赖 `node_modules` | 459 MB | ✅ |
+| 业务编译产物 + schema | ~1 MB | ✅ |
 
-服务器磁盘紧张时用方向 1 即可，改动只有 `apps/api/package.json` 一行。
+生产依赖里的大头：
 
-### 4.5 目录与卷
+| 包 | 体积 | 用途 |
+|---|---|---|
+| `@ffprobe-installer/linux-x64` | 76 MB | 探测视频时长/分辨率 |
+| `@prisma/client` | 74 MB | 数据库客户端 |
+| `@ffmpeg-installer/linux-x64` | 66 MB | 成片合成核心 |
+| `prisma`（CLI） | 51 MB | 运行期执行 `migrate deploy` |
+| `@prisma/engines` | 36 MB | 查询引擎原生二进制 |
+| `effect` | 34 MB | prisma CLI 的传递依赖 |
+| `typescript` | 23 MB | prisma 的 peer 依赖 |
+| `libphonenumber-js` | 13 MB | class-validator 的传递依赖 |
+
+也就是说：**ffmpeg + ffprobe + prisma 这四块占了 227MB**，是「成片」和「数据库迁移」
+两项能力的合理成本，不是浪费。
+
+#### 之前为什么到了 3GB
+
+三个原因叠加，其中两个是纯浪费：
+
+1. **`COPY --from=builder /app/node_modules/.pnpm`** —— 为了让 Prisma CLI 可用，
+   把**构建期的全量 pnpm store** 拖进了运行镜像。
+   里面 550MB 是运行完全用不到的：前端的 `element-plus` / `echarts` / `vue`，
+   构建期的 `typescript` / `vite` / `esbuild` / `eslint` / `prettier` /
+   `playwright` / `webpack` / `lightningcss` / `rolldown`。
+2. **pnpm 的硬链接在跨阶段 COPY 时展开** —— 同一份文件在多个包版本里各存一份。
+3. **依赖分类错误** —— `prisma` / `@ffmpeg-installer/ffmpeg` /
+   `@ffprobe-installer/ffprobe` 被放在 `devDependencies`，
+   而它们**运行期是必需的**（`pnpm deploy --prod` 会把 devDependencies 全部裁掉）。
+   结果是：为了保住它们，只能把整个 store 拖进来。
+
+**修法**（已落地）：
+
+- 把这三个包从 `devDependencies` 移到 `dependencies` —— 运行镜像直接带上它们
+- 运行阶段**只拷** `pnpm deploy --prod` 的产物（它自带完整的 `.pnpm` 实体，
+  顶层是指向自己 `.pnpm` 的符号链接），不再拷 builder 的全量 store
+- 顺手移除 `@nestjs/terminus` —— 健康检查早已改成自实现，这个依赖是死的
+
+**实测：3.06 GB → 1.58 GB（-48%）**，容器内实际文件从 1.1 GB 降到 690 MB。
+
+#### 还能再瘦吗
+
+| 方向 | 能省 | 代价 | 建议 |
+|---|---|---|---|
+| Prisma CLI 拆到独立的一次性迁移容器 | ~108 MB | 部署脚本多一个容器，多镜像版本要对应 | 服务器磁盘紧张才值得 |
+| 换掉 npm 静态 ffmpeg，用系统 `apt install ffmpeg` | 基本持平 | Debian 的包约 150–200MB，且要改探测逻辑 | **不建议**，没省还引入耦合 |
+| 只保留 linux 平台的 Prisma 引擎 | ~20 MB | 要改 `schema.prisma` 的 generator 配置 | 收益小、复杂度高 |
+
+结论：**1.5 GB 对这个项目是合理水位**。再往下压就要动架构（拆迁移容器），
+收益只有 7%，不值得。
+
+### 4.5 依赖要不要在服务器上在线下载
+
+这是个常见疑问，明确说清楚。
+
+**依赖必须存在于某个地方**，区别只在于「谁负责把它弄到服务器上」：
+
+| 方式 | 做法 | 服务器要联网吗 | 评价 |
+|---|---|---|---|
+| **A. 服务器上构建镜像** | 服务器跑 `docker build`，依赖在构建期下载 | 构建时需要 | 可行，但首次构建 10+ 分钟，且服务器要能访问 npm |
+| **B. 拉预构建镜像**（推荐） | CI 或本地构建好 → 推私有 registry → 服务器 `docker pull` | 拉取时需要 | **生产标准做法**，服务器零构建工具、秒级拉取 |
+| **C. 容器启动时在线装依赖** | 容器启动跑 `npm install` | 每次启动都需要 | ❌ **强烈反对** |
+
+**方式 C 为什么不能用于生产**：
+
+1. **每次重启都要联网重装** —— 服务器重启、容器重建、扩缩容，全部要重来一遍，
+   几十秒到几分钟的启动延迟。滚动更新时更致命。
+2. **registry 抖动 = 服务起不来** —— npm 源偶尔抽风/限流，
+   生产容器直接启动失败，而且**故障点在依赖而不是你的代码**，排查成本高。
+3. **版本漂移** —— 服务器上实际跑的依赖可能和你本地测过的不是同一份。
+   「我本地是好的」这句话就失效了。
+4. **破坏镜像不可变原则** —— 容器里要能写 `node_modules`，
+   供应链攻击面也打开了（篡改锁文件就能装进恶意包）。
+5. **Prisma 引擎是额外的下载大头** —— 还要从 `binaries.prisma.sh`
+   拉原生二进制，那才是真正慢的部分。
+
+**推荐做法（方式 B）**：
+
+```bash
+# 1. 在 CI 或开发机上构建（用国内镜像源加速）
+docker build -f deploy/Dockerfile.api \
+  --build-arg APT_MIRROR=mirrors.aliyun.com \
+  --build-arg NPM_REGISTRY=https://registry.npmmirror.com \
+  --build-arg PRISMA_ENGINES_MIRROR=https://registry.npmmirror.com/-/binary/prisma \
+  -t registry.cn-hangzhou.aliyuncs.com/<你的命名空间>/shuzi-api:<tag> .
+
+docker push registry.cn-hangzhou.aliyuncs.com/<你的命名空间>/shuzi-api:<tag>
+
+# 2. 服务器上只管拉
+docker compose pull && docker compose up -d
+```
+
+服务器上不需要 Node、不需要 pnpm、不需要构建工具，
+只有 Docker 和一份 `docker-compose.prod.yml`。
+用阿里云 ACR / 腾讯云 TCR 的话，同地域拉取还走内网。
+
+**方式 A 什么时候用**：服务器没有外网、或者只是内网试跑时，
+直接在服务器上 `docker build` 即可 —— 记得配 `APT_MIRROR` /
+`NPM_REGISTRY` / `PRISMA_ENGINES_MIRROR` 三个参数（见 §4.2）。
+
+### 4.6 目录与卷
 
 | 卷 | 用途 | 位置 |
 |---|---|---|

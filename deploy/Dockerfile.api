@@ -33,6 +33,10 @@ ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
 ARG PRISMA_ENGINES_MIRROR=https://binaries.prisma.sh
 ENV PRISMA_ENGINES_MIRROR=${PRISMA_ENGINES_MIRROR}
 
+# corepack 也要从 registry 拉 pnpm 本身，默认走 npmjs.org 国内很慢。
+# 跟着 NPM_REGISTRY 一起走镜像。
+ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY}
+
 RUN corepack enable \
  && echo "deb http://$APT_MIRROR/debian bookworm main" > /etc/apt/sources.list \
  && echo "deb http://$APT_MIRROR/debian-security bookworm-security main" > /etc/apt/sources.list.d/security.list \
@@ -70,12 +74,32 @@ COPY . .
 RUN export DATABASE_URL="postgresql://build:build@localhost:5432/build" \
  && pnpm --filter @shuzi/contracts build \
  && pnpm --filter @shuzi/api exec prisma generate \
- && pnpm --filter @shuzi/api build
+ && pnpm --filter @shuzi/api build \
+ && cd apps/api \
+ && npx tsc prisma/seed.ts --outDir prisma --module commonjs --target es2022 --esModuleInterop --skipLibCheck
 
 # ---- 裁剪出运行需要的依赖 ----
 # 只装 api 的生产依赖（含 contracts，因为 contracts 是 workspace 依赖）
+#
+# optionalDependencies 默认就是装上的（pnpm deploy 只有 --no-optional 才排除），
+# 所以 ffmpeg / ffprobe 的平台二进制（@ffmpeg-installer/linux-x64）会一并带进来。
+# 前提是它们在 **dependencies** 里 —— 放 devDependencies 会被 --prod 裁掉。
+#
+# ⚠️ deploy 之后再跑一次 prisma generate —— 这一步不能省：
+# `prisma generate` 产出的 `.prisma/client` 是**生成物**，不是 npm 包，
+# `pnpm deploy` 不会带走它。而 @prisma/client 在运行时是
+# `require('.prisma/client/default')`，找不到就直接 MODULE_NOT_FOUND 崩掉。
+#
+# 在 /prod/api 内部生成，输出才会落到运行时的真实位置
+# （.pnpm/@prisma+client@.../node_modules/.prisma —— 也就是 @prisma/client 的同级）。
+# 在 builder 里生成的那份只服务于 TypeScript 编译，不能带过来。
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm --filter @shuzi/api --prod deploy --legacy /prod/api
+    pnpm --filter @shuzi/api --prod deploy --legacy /prod/api \
+ && cp -r /app/apps/api/prisma /prod/api/prisma \
+ && cp /app/apps/api/prisma.config.ts /prod/api/prisma.config.ts \
+ && cd /prod/api \
+ && DATABASE_URL="postgresql://build:build@localhost:5432/build" \
+    ./node_modules/.bin/prisma generate --schema=prisma/schema.prisma
 
 # ─────────────────────────── 运行阶段 ───────────────────────────
 FROM node:22-bookworm-slim AS runtime
@@ -107,20 +131,41 @@ RUN echo "deb http://$APT_MIRROR/debian bookworm main" > /etc/apt/sources.list \
 
 WORKDIR /app
 
-# Prisma 引擎 + 编译产物
-COPY --from=builder /prod/api/node_modules ./node_modules
-COPY --from=builder /app/node_modules/.pnpm ./node_modules/.pnpm
-# 可执行入口：部署时要跑 `prisma migrate deploy`，而 prisma 是 devDependency，
-# 不会进 --prod 依赖集，所以从构建阶段把 apps/api 的 node_modules 整体带过来。
+# ---- 生产依赖（自包含）----
+# /prod/api/node_modules 是 `pnpm deploy --prod` 的产物，**自带完整的 .pnpm 实体**，
+# 顶层那些包（axios / bullmq / @nestjs/* …）是指向自己 .pnpm 的符号链接。
+# 所以**只拷这一个目录就够**，不需要再拖 builder 的全量 store 进来。
 #
-# 注意不能只拷 .bin —— pnpm 的 bin 是 **shim 脚本**（不是软链接），
-# 里面按相对路径找 ../../node_modules/.pnpm/... 或同级的包本体。
-# 只拷 .bin 会得到「文件在、但执行时 MODULE_NOT_FOUND」这种极难查的错。
-# 这里拷整个 node_modules 目录：里面几乎全是符号链接，实体已在上面的 .pnpm 里，
-# 体积几乎不增加。
-COPY --from=builder /app/apps/api/node_modules ./apps/api/node_modules
+# 之前多拷了这两行，白带进来 550MB 运行完全用不到的东西：
+#   COPY /app/node_modules/.pnpm     ← 构建期工具链（typescript / vite / esbuild /
+#                                     eslint / prettier / playwright）+ 前端依赖
+#                                     （element-plus / echarts / vue）+ prisma CLI
+#   COPY /app/apps/api/node_modules  ← 上面那些包的实体副本
+#
+# 现在 prisma / ffmpeg / ffprobe 都在 dependencies 里，
+# `deploy --prod` 会把它们的实体一并带进来，不需要额外拷贝。
+COPY --from=builder /prod/api/node_modules ./node_modules
+
+# ---- 修正静态包二进制的执行位 ----
+# @ffprobe-installer/ffprobe 的可执行文件是 **postinstall 脚本解压出来的**，
+# 执行位由那个脚本加上；而 `pnpm deploy --prod` 只拷文件、**不跑生命周期脚本**，
+# 于是容器里的 ffprobe 权限是 644 —— 文件在，spawn 直接 EACCES。
+#
+# 这个坑很隐蔽：路径探测「成功」，真正用到时才崩。
+# （@ffmpeg-installer/ffmpeg 反而没这问题，它的 tarball 里就是 755。）
+# 应用层也有一层自愈（ensureExecutable 会补 chmod），这里是让镜像本身状态就正确。
+RUN find /app/node_modules/.pnpm -type f \( -name 'ffmpeg' -o -name 'ffprobe' \) \
+      -exec chmod +x {} + 2>/dev/null || true
+
+# ---- 编译产物 ----
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
+# prisma/ 里有 schema.prisma（migrate 要）、migrations/（迁移历史）、
+# 以及编译好的 seed.js —— 运行镜像不带 tsx（它在 devDependencies 里），
+# 种子脚本直接用 node 跑编译产物。
 COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
+# prisma.config.ts：Prisma 6+ 的配置入口（DATABASE_URL 从这里读）。
+# 少了它，`prisma migrate deploy` 读不到 schema 的自定义路径。
+COPY --from=builder /app/apps/api/prisma.config.ts ./apps/api/prisma.config.ts
 COPY --from=builder /app/packages/contracts/dist ./packages/contracts/dist
 COPY --from=builder /app/packages/contracts/package.json ./packages/contracts/package.json
 COPY --from=builder /app/package.json ./package.json

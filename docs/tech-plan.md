@@ -698,6 +698,11 @@ E2E 原来用 `waitUntil: 'networkidle'` 等所有网络请求结束。
 | 24 | 视频生成拿到 task id 就结束，没有视频 | 异步任务没人轮询 | Provider 内部轮询（6s 间隔 / 9min 上限）直到出片 |
 | 25 | 阿里云 TTS 报 "json format illegal" | 路径错（asr/tts）+ 参数名错（appid→appkey、token 位置错） | 按官方 restful-api-3 文档修正 |
 | 26 | TTS 连通性检查只回「配置完整」 | 根本没调上游 | 真实发一次最小合成请求 |
+| 27 | 运行镜像带进构建期全量 pnpm store | 为了让 Prisma CLI 可用，把 `.pnpm` 整个拖进镜像 | 依赖分类修正 + 只拷 `deploy --prod` 产物（3.06GB → 1.79GB） |
+| 28 | 精简后运行时报 `.prisma/client` 找不到 | `prisma generate` 的产物不是 npm 包，`pnpm deploy` 不带走 | 在部署产物内部再 generate 一次 |
+| 29 | 精简后 ffprobe 无执行位（EACCES） | 它的二进制靠 postinstall 解压并 chmod，`deploy` 不跑脚本 | 应用层 ensureExecutable 自愈 + Dockerfile chmod 兜底 |
+| 30 | `video.compose` 报「未配置任何服务商」 | 内置的 local-compose 没有配置记录，路由链解析不到 | 补 bootstrapLocalCompose 自动创建配置 |
+| 31 | 精简后 seed 跑不起来 | seed 依赖 tsx（在 devDependencies 里被裁掉） | seed.ts 编译成 seed.js，运行时用 node 跑 |
 
 ### 配置实例管理（用户核心诉求：随时改 Key，不动代码）
 
@@ -936,6 +941,12 @@ capability_routes
 4. **API 镜像用 bookworm-slim 而非 alpine** —— Prisma 查询引擎在 alpine 上要额外装
    openssl + libc6-compat，容易踩坑；debian 镜像开箱即用。
 
+4.1 **运行镜像只装生产依赖，不带构建期工具链** —— 详见「七之六」。
+
+4.2 **依赖不能放到服务器运行时再下载** —— 生产环境必须在构建期装完，
+   运行时联网装依赖会让「registry 抽风」直接变成「服务起不来」，
+   而且服务器上跑的依赖可能和你本地测过的不是同一份。
+
 5. **Nginx 必须关缓冲** —— SSE（生成进度推送）在 `proxy_buffering on` 下会被攒到
    响应结束才一次性吐出，前端看不到「实时进度」。同理负载均衡的 idle timeout
    要调到 900 秒，否则长任务推到一半断连。
@@ -968,6 +979,80 @@ capability_routes
 
 ---
 
+## 七之六、API 镜像瘦身（2026-11-22 下午）
+
+### 起因
+用户问「API 镜像 3GB 是为了做什么，能不能在服务器上在线下载依赖」。
+
+### 3GB 的真实构成（实测拆解，不是估算）
+
+用 `docker history` + 容器内 `du` 逐层核对：
+
+| 层 | 体积 | 内容 |
+|---|---|---|
+| `COPY /app/node_modules/.pnpm` | 918 MB | **构建期全量 pnpm store** |
+| `COPY /prod/api/node_modules` | 333 MB | API 生产依赖（真正需要的） |
+| runtime 的 apt 层 | （累计显示 482 MB） | Node 运行时 + openssl + tzdata |
+| `COPY /app/apps/api/node_modules` | 188 kB（符号链接） | 指向 .pnpm 的软链 |
+
+容器内实际：`/app` 877 MB + `/usr` 227 MB ≈ **1.1 GB 真实文件**。
+
+`.pnpm` 里最大的 12 个包里，**运行完全用不到的占了一多半**：
+
+| 包 | 体积 | 谁需要的 |
+|---|---|---|
+| element-plus | 65 MB | 前端 |
+| echarts | 62 MB | 前端 |
+| typescript | 23 MB | 编译期 |
+| @rolldown/binding | 21 MB | vite（前端构建） |
+| playwright-core | 14 MB | E2E 测试 |
+| prettier | 12 MB | 格式化 |
+| esbuild + @esbuild | 23 MB | 构建 |
+| webpack | 7.8 MB | 构建 |
+| lightningcss | 9.7 MB | 构建 |
+| effect | 34 MB | prisma CLI 的传递依赖 |
+
+### 三个成因
+
+1. **`COPY --from=builder /app/node_modules/.pnpm`** —— 最初是为了让 Prisma CLI 可用
+   （它当时在 devDependencies 里，被 `deploy --prod` 裁掉了），
+   结果把**整个构建期 store** 拖进了运行镜像，550 MB 是纯浪费。
+2. **pnpm 的硬链接在跨阶段 COPY 时展开** —— 同一份文件在多个包版本里各存一份。
+3. **依赖分类错误** —— `prisma` / `@ffmpeg-installer/ffmpeg` / `@ffprobe-installer/ffprobe`
+   被放在 `devDependencies`，但它们**运行期必需**（成片 + 迁移）。
+
+### 修法
+
+- 三个包从 `devDependencies` 移到 `dependencies`
+- 运行阶段**只拷** `pnpm deploy --prod` 的产物（自带完整 `.pnpm` 实体）
+- 移除 `@nestjs/terminus`（健康检查早已自实现，这个依赖是死的）
+- **`deploy` 之后再跑一次 `prisma generate`** —— `.prisma/client` 是生成物不是 npm 包，
+  `pnpm deploy` 不会带走；不补这一步，运行时会
+  `Cannot find module '.prisma/client/default'` 直接崩。
+- **seed.ts 编译成 seed.js** —— 运行镜像不带 tsx（devDependency），
+  `prisma db seed` 会去网上现装一个 tsx 然后失败。
+
+**实测：3.06 GB → 1.69 GB（-45%）**，容器内真实文件从 1.1 GB 降到 690 MB。
+
+### 为什么不让服务器运行时下载依赖
+
+| 方式 | 服务器要联网 | 评价 |
+|---|---|---|
+| 服务器上 `docker build` | 构建时 | 可行，首次 10+ 分钟 |
+| CI 构建 + 私有 registry + 服务器 pull | 拉取时 | **生产标准做法** |
+| 容器启动时 `npm install` | **每次启动** | ❌ 反对 |
+
+运行时下载的四个硬伤：
+
+1. 服务器重启 / 容器重建 / 扩缩容都要重来一遍，启动延迟几十秒到几分钟
+2. registry 抖动 = 容器起不来，且故障点在依赖不在自己的代码
+3. 版本漂移 —— 服务器上的依赖可能和本地测过的不是同一份
+4. 破坏镜像不可变原则，供应链攻击面打开
+
+另外 Prisma 还要从 `binaries.prisma.sh` 单独下载原生引擎，那才是真正的下载大头。
+
+---
+
 ## 九、下一步
 
 | 优先级 | 事项 | 说明 |
@@ -987,7 +1072,7 @@ capability_routes
 | `apps/web`（单元） | 16 |
 | `apps/api`（单元 + 集成 + FFmpeg 端到端） | 79 |
 | `apps/web`（Playwright E2E + 样式断言） | 31 |
-| **合计** | **161** |
+| **合计** | **164** |
 
 质量门禁：`lint` / `format:check` / `typecheck` / `build` 全绿。
 

@@ -23,6 +23,10 @@ ENV CI=true
 ARG NPM_REGISTRY=https://registry.npmjs.org
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
 
+# corepack 也要从 registry 拉 pnpm 本身，默认走 npmjs.org 国内很慢。
+# 跟着 NPM_REGISTRY 一起走镜像。
+ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY}
+
 RUN corepack enable
 WORKDIR /app
 

@@ -105,10 +105,11 @@ cmd_init() {
     || { error "数据库迁移失败"; compose logs --tail=50 api; exit 1; }
 
   info "写入种子数据"
-  # 直接调 tsx 而不是 `prisma db seed` ——
-  # 后者会 spawn `tsx prisma/seed.ts`，但那个子进程的 PATH 里没有
-  # node_modules/.bin，结果是去网上现装一个 tsx，然后失败。
-  compose exec -T api sh -c "cd /app/apps/api && ./node_modules/.bin/tsx prisma/seed.ts" \
+  # 用编译好的 seed.js，而不是 `prisma db seed`：
+  #  - `prisma db seed` 会 spawn `tsx prisma/seed.ts`，那个子进程的 PATH 里
+  #    没有 node_modules/.bin，结果是去网上现装一个 tsx，然后失败
+  #  - 运行镜像不带 tsx（它在 devDependencies 里），所以直接跑编译产物
+  compose exec -T api sh -c "cd /app/apps/api && node prisma/seed.js" \
     || warn "种子数据写入失败（可稍后手动执行）"
 
   info "完成。访问：http://<服务器IP>:${WEB_PORT:-8080}"
