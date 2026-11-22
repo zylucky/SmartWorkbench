@@ -46,6 +46,22 @@ pnpm dev
 - 主分支：`main`
 - 分支约定：`feature/**` 新功能 · `fix/**` 缺陷修复
 
+### 模块索引
+
+新人接手时按这个顺序看，10 分钟能摸清全貌：
+
+| 想了解什么         | 看哪里                                                                          |
+| ------------------ | ------------------------------------------------------------------------------- |
+| 四个页面长什么样   | `prototype/index.html`（零依赖原型，可直接双击打开）                            |
+| 前后端契约         | `packages/contracts/src/schema.ts` —— Zod schema 与类型推断的唯一来源           |
+| 能力路由与降级     | `apps/api/src/providers/provider.registry.ts`                                   |
+| 密钥加密           | `apps/api/src/providers/secret.store.ts`                                        |
+| 热点追踪           | `apps/api/src/modules/hotspot/`（`redfox.provider.ts` + `redfox-normalize.ts`） |
+| 管线编排           | `apps/api/src/modules/generation/orchestrator.service.ts` + `pipelines.ts`      |
+| 成片合成           | `apps/api/src/modules/compose/ffmpeg.service.ts`                                |
+| 队列与进度推送     | `apps/api/src/modules/jobs/render-queue.service.ts`                             |
+| 完整技术决策与踩坑 | `docs/tech-plan.md`                                                             |
+
 ### 提交前必过
 
 ```bash
