@@ -13,6 +13,9 @@ import type {
   ProviderDescriptor,
 } from '@shuzi/contracts';
 import { fetchCostReport, fetchHealthBoard } from '@/api/providers';
+import SchemaField, {
+  type SchemaFieldDef,
+} from '@/components/settings/SchemaField.vue';
 
 /**
  * 服务配置页。
@@ -60,6 +63,177 @@ const activeConfigId = ref('');
  * 但界面要能看出「这里已经有一把有效密钥」。
  */
 const secretMask = ref<Record<string, string>>({});
+
+/* ────────────────────── 服务商预设（大模型） ────────────────────── */
+
+interface LlmPreset {
+  key: string;
+  label: string;
+  baseUrl: string;
+  models: string[];
+  hint: string;
+}
+
+/**
+ * 大模型服务商预设。
+ *
+ * 新用户只需要「选预设 + 填 Key」：接口地址和推荐模型自动带出；
+ * 模型名跟官方现行命名（deepseek-chat 已于 2026-07 下线）。
+ * 高级设置里仍可改地址/模型/参数，向导不牺牲灵活性。
+ */
+const LLM_PRESETS: LlmPreset[] = [
+  {
+    key: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
+    hint: '官方现行模型：flash 日常够用，pro 适合复杂推理',
+  },
+  {
+    key: 'zhipu',
+    label: '智谱 GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    models: ['glm-4-flash', 'glm-4-air', 'glm-4-plus'],
+    hint: 'glm-4-flash 有免费额度，适合先跑通',
+  },
+  {
+    key: 'qwen',
+    label: '通义千问',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    models: ['qwen-plus', 'qwen-turbo', 'qwen-max'],
+    hint: '阿里云百炼控制台申请 Key',
+  },
+  {
+    key: 'doubao',
+    label: '豆包',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    models: ['doubao-pro-32k', 'doubao-lite-32k'],
+    hint: '火山方舟控制台开通推理接入点',
+  },
+  {
+    key: 'kimi',
+    label: 'Kimi',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    models: ['moonshot-v1-8k', 'moonshot-v1-32k'],
+    hint: '月之暗面开放平台申请 Key',
+  },
+  {
+    key: 'ollama',
+    label: '本地 Ollama',
+    baseUrl: 'http://localhost:11434/v1',
+    models: ['qwen2.5', 'deepseek-r1', 'llama3.1'],
+    hint: '本地部署，API Key 随意填',
+  },
+  {
+    key: 'custom',
+    label: '自定义',
+    baseUrl: '',
+    models: [],
+    hint: '自行填写接口地址与模型名',
+  },
+];
+
+const presetKey = ref('custom');
+
+const isLlmProvider = computed(
+  () => activeDescriptor.value?.id === 'llm-openai-compat',
+);
+
+const activePreset = computed(
+  () => LLM_PRESETS.find((p) => p.key === presetKey.value) ?? null,
+);
+
+const modelOptions = computed<string[]>(() => activePreset.value?.models ?? []);
+
+/** 字段分区：密钥与模型是「填了就能用」的核心，其余进高级 */
+function isBasicField(f: SchemaFieldDef): boolean {
+  return f.type === 'password' || f.key === 'model';
+}
+
+const basicFields = computed<SchemaFieldDef[]>(() =>
+  (activeDescriptor.value?.fields ?? []).filter(isBasicField),
+);
+const advFields = computed<SchemaFieldDef[]>(() =>
+  (activeDescriptor.value?.fields ?? []).filter((f) => !isBasicField(f)),
+);
+
+function fieldModel(f: SchemaFieldDef): string | number | boolean | undefined {
+  return f.type === 'password'
+    ? form.secrets[f.key]
+    : (form.options[f.key] as string | number | boolean | undefined);
+}
+
+function setFieldModel(f: SchemaFieldDef, v: string | number | boolean): void {
+  if (f.type === 'password') form.secrets[f.key] = String(v);
+  else form.options[f.key] = v;
+}
+
+function applyPreset(): void {
+  const p = activePreset.value;
+  if (!p || p.key === 'custom') return;
+  form.options.baseUrl = p.baseUrl;
+  if (p.models.length > 0) form.options.model = p.models[0];
+}
+
+/** 载入已有配置时按接口地址反推预设，避免预设与配置内容脱节 */
+function inferPreset(): void {
+  const baseUrl = String(form.options.baseUrl ?? '').replace(/\/+$/, '');
+  const hit = LLM_PRESETS.find(
+    (p) => p.baseUrl && p.baseUrl.replace(/\/+$/, '') === baseUrl,
+  );
+  presetKey.value = hit ? hit.key : 'custom';
+}
+
+/* ────────────────────── 配置完成度 ────────────────────── */
+
+/**
+ * 「哪些能力已经能用了」一目了然。
+ * 数据来自已启用配置的 enabledCapabilities —— 和运行时路由选择同源。
+ */
+const readiness = computed(() => {
+  const caps = new Set<string>();
+  for (const c of store.configs) {
+    if (!c.enabled) continue;
+    for (const cap of c.enabledCapabilities) caps.add(cap);
+  }
+  return [
+    {
+      label: '热点数据',
+      ok: caps.has('hotspot.ranking') || caps.has('hotspot.works'),
+      providerId: 'redfox',
+    },
+    {
+      label: 'AI 文案',
+      ok: caps.has('llm.chat'),
+      providerId: 'llm-openai-compat',
+    },
+    {
+      label: '语音合成',
+      ok: caps.has('tts.synthesize'),
+      providerId: 'cloud-tts',
+    },
+    {
+      label: '视频生成',
+      ok: caps.has('video.generate'),
+      providerId: 'cloud-video',
+    },
+    {
+      label: '本地成片',
+      ok: caps.has('video.compose'),
+      providerId: 'local-compose',
+    },
+    {
+      label: '一键分发',
+      ok: caps.has('publish.video'),
+      providerId: 'publish-multi',
+    },
+  ];
+});
+
+function gotoProvider(providerId: string): void {
+  const d = store.catalog.find((c) => c.id === providerId);
+  if (d) selectProvider(d.id);
+}
 
 const activeDescriptor = computed<ProviderDescriptor | undefined>(() =>
   store.catalog.find((c) => c.id === activeProviderId.value),
@@ -133,6 +307,7 @@ function loadIntoForm(cfg?: ProviderConfigView): void {
     form.enabledCapabilities = [...cfg.enabledCapabilities];
     form.priority = cfg.priority;
     form.enabled = cfg.enabled;
+    inferPreset();
     return;
   }
 
@@ -151,6 +326,8 @@ function loadIntoForm(cfg?: ProviderConfigView): void {
       else form.options[f.key] = f.defaultValue;
     }
   }
+
+  inferPreset();
 }
 
 /** 切换到指定实例 */
@@ -218,13 +395,6 @@ async function onSave(): Promise<void> {
   } catch (e) {
     toastError(e);
   }
-}
-
-/** 密钥输入框的占位文案：有掩码就回显「已保存 + 掩码」 */
-function secretPlaceholder(f: { key: string; placeholder?: string }): string {
-  const mask = secretMask.value[f.key];
-  if (mask) return `已保存：${mask}，留空保持不变`;
-  return f.placeholder ?? '留空表示保持原密钥不变';
 }
 
 async function onTest(): Promise<void> {
@@ -446,6 +616,23 @@ function barWidth(b: CostBucket): string {
       </el-button>
     </header>
 
+    <!-- 配置完成度：一眼看出哪些能力还不能用，点击直达对应服务商 -->
+    <div class="ready-bar">
+      <span class="ready-label">配置完成度</span>
+      <button
+        v-for="r in readiness"
+        :key="r.label"
+        type="button"
+        class="ready-item"
+        :class="{ ok: r.ok }"
+        @click="gotoProvider(r.providerId)"
+      >
+        <span class="ready-dot" />
+        {{ r.label }}
+      </button>
+      <span class="ready-hint">绿点=已可用，灰点=未配置（点击直达）</span>
+    </div>
+
     <div class="layout">
       <!-- 左：Provider 目录 -->
       <aside class="catalog">
@@ -550,102 +737,108 @@ function barWidth(b: CostBucket): string {
               />
             </el-form-item>
 
-            <!-- 动态字段：完全由后端 schema 渲染 -->
+            <!-- 大模型向导：选预设 → 填 Key → 选模型，地址自动带出 -->
+            <div v-if="isLlmProvider" class="preset-box">
+              <div class="preset-head">
+                <span class="preset-title">服务商预设</span>
+                <span class="preset-hint">{{
+                  activePreset?.hint ?? '选预设自动带出接口地址与推荐模型'
+                }}</span>
+              </div>
+              <el-radio-group
+                v-model="presetKey"
+                class="preset-group"
+                @change="applyPreset"
+              >
+                <el-radio-button
+                  v-for="p in LLM_PRESETS"
+                  :key="p.key"
+                  :value="p.key"
+                >
+                  {{ p.label }}
+                </el-radio-button>
+              </el-radio-group>
+            </div>
+
+            <!-- 基础字段：密钥 + 模型，填完这两类基本就能用 -->
             <el-form-item
-              v-for="f in activeDescriptor.fields"
+              v-for="f in basicFields"
               :key="f.key"
               :label="f.label"
               :required="f.required"
             >
-              <el-select
-                v-if="f.type === 'select'"
-                v-model="form.options[f.key]"
-                :placeholder="f.placeholder"
-                clearable
-                style="width: 100%"
-              >
-                <el-option
-                  v-for="o in f.options ?? []"
-                  :key="o.value"
-                  :label="o.label"
-                  :value="o.value"
-                />
-              </el-select>
-
-              <el-input-number
-                v-else-if="f.type === 'number'"
-                v-model="form.options[f.key] as number"
-                :placeholder="f.placeholder"
-                style="width: 100%"
+              <SchemaField
+                :field="f"
+                :model-value="fieldModel(f)"
+                :model-options="f.key === 'model' ? modelOptions : undefined"
+                :mask="f.type === 'password' ? secretMask[f.key] : undefined"
+                @update:model-value="setFieldModel(f, $event)"
               />
-
-              <el-switch
-                v-else-if="f.type === 'switch'"
-                v-model="form.options[f.key] as boolean"
-              />
-
-              <el-input
-                v-else-if="f.type === 'textarea'"
-                v-model="form.options[f.key] as string"
-                type="textarea"
-                :rows="3"
-                :placeholder="f.placeholder"
-              />
-
-              <el-input
-                v-else-if="f.type === 'password'"
-                v-model="form.secrets[f.key]"
-                type="password"
-                show-password
-                :placeholder="secretPlaceholder(f)"
-              />
-
-              <el-input
-                v-else
-                v-model="form.options[f.key] as string"
-                :placeholder="f.placeholder"
-              />
-
-              <div
-                v-if="f.type === 'password' && secretMask[f.key]"
-                class="secret-mask"
-              >
-                <el-icon class="secret-mask-icon"
-                  ><CircleCheckFilled
-                /></el-icon>
-                当前密钥 {{ secretMask[f.key] }} 已保存，留空表示保持不变
-              </div>
-              <div v-if="f.helpText" class="help">{{ f.helpText }}</div>
             </el-form-item>
 
-            <el-form-item label="启用能力">
-              <div class="caps">
-                <div
-                  v-for="g in capabilitiesByGroup"
-                  :key="g.group"
-                  class="cap-group"
+            <!-- 高级设置：接口地址、生成参数、能力与优先级，默认收起 -->
+            <el-collapse class="adv-collapse">
+              <el-collapse-item name="adv">
+                <template #title>
+                  <span class="adv-title">高级设置</span>
+                  <span class="adv-hint"
+                    >接口地址、生成参数、启用能力与优先级</span
+                  >
+                </template>
+
+                <el-form-item
+                  v-for="f in advFields"
+                  :key="f.key"
+                  :label="f.label"
+                  :required="f.required"
                 >
-                  <div class="cap-group-name">{{ g.group }}</div>
-                  <el-checkbox-group v-model="form.enabledCapabilities">
-                    <el-checkbox
-                      v-for="c in g.caps"
-                      :key="c"
-                      :value="c"
-                      :disabled="!activeDescriptor.capabilities.includes(c)"
-                    >
-                      {{ CAPABILITY_META[c].label }}
-                    </el-checkbox>
-                  </el-checkbox-group>
-                </div>
-              </div>
-            </el-form-item>
+                  <SchemaField
+                    :field="f"
+                    :model-value="fieldModel(f)"
+                    :model-options="
+                      f.key === 'model' ? modelOptions : undefined
+                    "
+                    :mask="
+                      f.type === 'password' ? secretMask[f.key] : undefined
+                    "
+                    @update:model-value="setFieldModel(f, $event)"
+                  />
+                </el-form-item>
 
-            <el-form-item label="优先级">
-              <el-input-number v-model="form.priority" :min="1" :max="999" />
-              <span class="help"
-                >数字越小越优先。配两套 key 时，生产填 10、备用填 20。</span
-              >
-            </el-form-item>
+                <el-form-item label="启用能力">
+                  <div class="caps">
+                    <div
+                      v-for="g in capabilitiesByGroup"
+                      :key="g.group"
+                      class="cap-group"
+                    >
+                      <div class="cap-group-name">{{ g.group }}</div>
+                      <el-checkbox-group v-model="form.enabledCapabilities">
+                        <el-checkbox
+                          v-for="c in g.caps"
+                          :key="c"
+                          :value="c"
+                          :disabled="!activeDescriptor.capabilities.includes(c)"
+                        >
+                          {{ CAPABILITY_META[c].label }}
+                        </el-checkbox>
+                      </el-checkbox-group>
+                    </div>
+                  </div>
+                </el-form-item>
+
+                <el-form-item label="优先级">
+                  <el-input-number
+                    v-model="form.priority"
+                    :min="1"
+                    :max="999"
+                  />
+                  <span class="help"
+                    >数字越小越优先。配两套 key 时，生产填 10、备用填 20。</span
+                  >
+                </el-form-item>
+              </el-collapse-item>
+            </el-collapse>
 
             <div class="actions">
               <el-button
@@ -921,11 +1114,21 @@ function barWidth(b: CostBucket): string {
 </template>
 
 <style scoped>
+/**
+ * 页面自身不滚动：高度锁死、溢出隐藏，
+ * 滚动交给左右两栏各自承担 —— 左栏翻服务商时右栏表单不跟着跑。
+ */
 .settings-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
   padding: 12px;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .page-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -955,10 +1158,13 @@ function barWidth(b: CostBucket): string {
 }
 
 .layout {
+  /* 占满剩余高度；两栏同高、各自滚动 */
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: 260px 1fr;
   gap: 12px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .catalog,
@@ -967,6 +1173,10 @@ function barWidth(b: CostBucket): string {
   border: 1px solid #e5e6eb;
   border-radius: 8px;
   padding: 14px;
+  /* 独立滚动的关键：grid 子项默认 min-height:auto，
+     不归零的话内容会把整页撑开 */
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .panel-title {
@@ -1007,6 +1217,128 @@ function barWidth(b: CostBucket): string {
   font-size: 12px;
   color: #8f959e;
   margin-left: 4px;
+}
+
+/* ── 服务商预设（大模型向导） ── */
+.preset-box {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  background: #f7f9ff;
+  border: 1px solid #e3ebff;
+  border-radius: 8px;
+}
+
+.preset-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.preset-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2329;
+  white-space: nowrap;
+}
+
+.preset-hint {
+  font-size: 12px;
+  color: #8f959e;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-group {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+/* ── 高级设置折叠 ── */
+.adv-collapse {
+  margin: 4px 0 14px;
+  border-top: 1px solid #f0f1f2;
+  border-bottom: 1px solid #f0f1f2;
+}
+
+.adv-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2329;
+}
+
+.adv-hint {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #8f959e;
+}
+
+.adv-collapse :deep(.el-collapse-item__wrap) {
+  padding: 12px 4px 4px;
+  background: transparent;
+}
+
+/* ── 配置完成度 ── */
+.ready-bar {
+  /* 钉在页面顶部：两栏怎么滚它都不动 */
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+}
+
+.ready-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2329;
+}
+
+.ready-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: #8f959e;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.ready-item:hover {
+  background: #f2f3f5;
+}
+
+.ready-item.ok {
+  color: #1f2329;
+}
+
+.ready-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d0d3d9;
+}
+
+.ready-item.ok .ready-dot {
+  background: #22a06b;
+}
+
+.ready-hint {
+  margin-left: auto;
+  font-size: 12px;
+  color: #b6bcc4;
 }
 
 .inst-empty {
@@ -1134,6 +1466,14 @@ function barWidth(b: CostBucket): string {
 }
 
 .actions {
+  /* 吸底：展开高级设置后不用滚到底也能保存 */
+  position: sticky;
+  bottom: -14px;
+  margin: 0 -14px -14px;
+  padding: 12px 14px;
+  background: #fff;
+  border-top: 1px solid #f0f1f2;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 10px;

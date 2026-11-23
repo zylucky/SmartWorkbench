@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useHotspotStore } from '@/stores/hotspot';
 import { toastError } from '@/api/client';
 import { formatCount } from '@/utils/format';
 import WorkCard from '@/components/work/WorkCard.vue';
 import ExtractDialog from '@/components/work/ExtractDialog.vue';
+import DetailDialog, {
+  type DetailItem,
+} from '@/components/work/DetailDialog.vue';
 import {
   createTopic,
   deleteTopic,
@@ -15,7 +18,7 @@ import {
   type TopicStatus,
 } from '@/api/topics';
 import { TOPIC_STATUS_META, TOPIC_STATUSES } from '@shuzi/contracts';
-import type { Work } from '@shuzi/contracts';
+import type { RankItem, Work } from '@shuzi/contracts';
 
 /**
  * 热点追踪 —— 三栏布局，还原原型第一屏。
@@ -32,6 +35,12 @@ const store = useHotspotStore();
  * 接口的 rankDate 留空表示「最新榜」，直接展示当天日期；
  * 将来支持按日期查榜时，展示的是用户选中的日期。
  */
+/**
+ * 热榜封面加载失败标记（防盗链/失效时落到占位块，
+ * 但不显示浏览器碎图）。键用 coverUrl。
+ */
+const coverFailed = reactive<Record<string, boolean>>({});
+
 const rankDateText = computed(() => {
   if (store.rankDate) return store.rankDate;
   const d = new Date();
@@ -103,7 +112,94 @@ function openExtract(work: Work): void {
   dialogVisible.value = true;
 }
 
+/* ────────────────────── 站内详情（作品 / 热榜） ────────────────────── */
+
+const detailVisible = ref(false);
+const detailItem = ref<DetailItem | null>(null);
+
+function openWorkDetail(work: Work): void {
+  detailItem.value = {
+    id: work.id,
+    title: work.title,
+    author: work.author,
+    authorFans: work.authorFans,
+    coverUrl: work.coverUrl,
+    workUrl: work.workUrl,
+    topics: work.topics,
+    publishedAt: work.publishedAt,
+    likeCount: work.likeCount,
+    commentCount: work.commentCount,
+    collectCount: work.collectCount,
+    shareCount: work.shareCount,
+    viewCount: work.viewCount,
+    platform: work.platform,
+    track: work.track,
+    extra: work.track ? `赛道 · ${work.track}` : undefined,
+  };
+  detailVisible.value = true;
+}
+
+function openRankDetail(item: RankItem): void {
+  detailItem.value = {
+    id: `rank-${item.rank}-${item.title.slice(0, 12)}`,
+    title: item.title,
+    author: item.author,
+    authorFans: item.authorFans,
+    coverUrl: item.coverUrl,
+    workUrl: item.workUrl,
+    likeCount: item.likeCount,
+    commentCount: item.commentCount,
+    shareCount: item.shareCount,
+    platform: store.rankPlatform,
+    track: '每日热榜',
+    extra: `每日热榜 · 第 ${item.rank} 名`,
+  };
+  detailVisible.value = true;
+}
+
+/** 详情项 → Work 形状，复用收藏 / AI 解析链路 */
+function detailToWork(item: DetailItem): Work {
+  return {
+    id: item.id,
+    platform: item.platform ?? store.rankPlatform,
+    track: item.track ?? '',
+    title: item.title,
+    author: item.author ?? '',
+    authorFans: item.authorFans,
+    coverUrl: item.coverUrl,
+    workUrl: item.workUrl,
+    likeCount: item.likeCount ?? 0,
+    commentCount: item.commentCount ?? 0,
+    collectCount: item.collectCount ?? 0,
+    shareCount: item.shareCount ?? 0,
+    viewCount: item.viewCount ?? 0,
+    topics: item.topics ?? [],
+    publishedAt: item.publishedAt,
+  };
+}
+
+function onDetailLink(item: DetailItem): void {
+  if (item.workUrl) window.open(item.workUrl, '_blank', 'noopener');
+}
+
+function onDetailCollect(item: DetailItem): void {
+  void onCollect(detailToWork(item));
+}
+
+function onDetailExtract(item: DetailItem): void {
+  openExtract(detailToWork(item));
+}
+
 /* ────────────────────── 选题池操作 ────────────────────── */
+
+/** 选题详情：文案可能几百字，列表里只放摘要，点「详情」看全文 */
+const topicDetailVisible = ref(false);
+const topicDetail = ref<Topic | null>(null);
+
+function openTopicDetail(t: Topic): void {
+  topicDetail.value = t;
+  topicDetailVisible.value = true;
+}
 
 /**
  * 收藏一条作品到选题池。
@@ -259,6 +355,7 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
             :work="w"
             @extract="openExtract(w)"
             @collect="onCollect(w)"
+            @detail="openWorkDetail"
           />
         </div>
       </div>
@@ -296,13 +393,32 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
           :image-size="60"
         />
         <ol v-else class="rank-list">
-          <li v-for="item in store.ranks" :key="item.rank" class="rank-item">
-            <span
-              class="rank-no"
-              :class="`top-${item.rank <= 3 ? item.rank : 'n'}`"
-            >
-              {{ item.rank }}
-            </span>
+          <li
+            v-for="item in store.ranks"
+            :key="item.rank"
+            class="rank-item"
+            @click="openRankDetail(item)"
+          >
+            <!-- 封面常驻（无图用占位块），序号角标悬浮左上角，省掉整列宽度 -->
+            <div class="rank-cover">
+              <img
+                v-if="item.coverUrl && !coverFailed[item.coverUrl]"
+                :src="item.coverUrl"
+                :alt="item.title"
+                loading="lazy"
+                @error="coverFailed[item.coverUrl!] = true"
+              />
+              <div v-else class="rank-cover-ph">
+                <el-icon><VideoPlay /></el-icon>
+              </div>
+              <span
+                class="rank-no"
+                :class="`top-${item.rank <= 3 ? item.rank : 'n'}`"
+              >
+                {{ item.rank }}
+              </span>
+            </div>
+
             <div class="rank-main">
               <div class="rank-title">
                 <el-tag
@@ -322,10 +438,20 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
                   >· {{ formatCount(item.authorFans) }}粉丝</span
                 >
               </div>
+              <!-- 指标图标与作品卡片保持同一套（Star / ChatLineRound / Share） -->
               <div class="rank-stats">
-                <span>赞 {{ formatCount(item.likeCount) }}</span>
-                <span>评 {{ formatCount(item.commentCount) }}</span>
-                <span>享 {{ formatCount(item.shareCount) }}</span>
+                <span>
+                  <el-icon class="rs-icon"><Star /></el-icon>赞
+                  {{ formatCount(item.likeCount) }}
+                </span>
+                <span>
+                  <el-icon class="rs-icon"><ChatLineRound /></el-icon>评
+                  {{ formatCount(item.commentCount) }}
+                </span>
+                <span>
+                  <el-icon class="rs-icon"><Share /></el-icon>享
+                  {{ formatCount(item.shareCount) }}
+                </span>
               </div>
             </div>
           </li>
@@ -338,6 +464,55 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
       :work="dialogWork"
       @use-copy="() => {}"
     />
+
+    <!-- 站内详情：作品 / 热榜共用 -->
+    <DetailDialog
+      v-model="detailVisible"
+      :item="detailItem"
+      @open-link="onDetailLink"
+      @collect="onDetailCollect"
+      @extract="onDetailExtract"
+    />
+
+    <!-- 选题详情 -->
+    <el-dialog
+      v-model="topicDetailVisible"
+      title="选题详情"
+      width="560px"
+      class="topic-detail-dialog"
+    >
+      <div v-if="topicDetail" class="topic-detail">
+        <h3 class="td-title">{{ topicDetail.title }}</h3>
+        <div class="td-meta">
+          <el-tag size="small" effect="plain">
+            {{ TOPIC_STATUS_META[topicDetail.status].label }}
+          </el-tag>
+          <span v-if="topicDetail.sourceTitle">
+            来源：{{ topicDetail.sourceTitle }}
+          </span>
+          <span v-else>来源：{{ topicDetail.source }}</span>
+          <span v-if="topicDetail.platform"
+            >平台：{{ topicDetail.platform }}</span
+          >
+          <span v-if="topicDetail.track">赛道：{{ topicDetail.track }}</span>
+        </div>
+        <div v-if="topicDetail.tags.length" class="td-tags">
+          <span v-for="t in topicDetail.tags" :key="t" class="td-tag"
+            >#{{ t }}</span
+          >
+        </div>
+        <div class="td-label">文案</div>
+        <div class="td-script">{{ topicDetail.script || '（暂无文案）' }}</div>
+        <div v-if="topicDetail.sourceUrl" class="td-link">
+          <a
+            :href="topicDetail.sourceUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            >打开来源链接</a
+          >
+        </div>
+      </div>
+    </el-dialog>
 
     <!-- 选题池抽屉 -->
     <el-drawer v-model="topicsVisible" size="min(560px, 92vw)">
@@ -413,6 +588,9 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
           <div v-if="t.script" class="topic-script">{{ t.script }}</div>
 
           <div class="topic-actions">
+            <el-button size="small" text @click="openTopicDetail(t)">
+              详情
+            </el-button>
             <el-button
               v-for="s in TOPIC_STATUSES.filter((x) => x !== t.status)"
               :key="s"
@@ -457,11 +635,22 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 <style scoped>
 .hotspot-page {
   display: grid;
-  grid-template-columns: 262px 1fr 280px;
+  grid-template-columns: 262px 1fr 320px;
   gap: 12px;
   padding: 12px;
   height: 100%;
   min-height: 0;
+}
+
+.rank-tools {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.rank-tools :deep(.el-select) {
+  /* 热榜平台切换：放得下「视频号」三个字即可 */
+  width: 92px !important;
 }
 
 .col-tracks,
@@ -541,17 +730,6 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   font-size: 13px;
   color: #4e5969;
   font-variant-numeric: tabular-nums;
-}
-
-.rank-tools {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-}
-
-.rank-tools :deep(.el-select) {
-  /* 平台切换下拉：放得下「视频号」三个字即可 */
-  width: 92px !important;
 }
 
 .track-groups {
@@ -713,6 +891,9 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* overflow-y:auto 会连带把 overflow-x 计算成 auto ——
+     指标行宽出几个像素就冒出横向滚动条，这里显式关掉 */
+  overflow-x: hidden;
   padding: 10px 0;
 }
 
@@ -727,30 +908,82 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   gap: 10px;
   padding: 11px 14px;
   border-bottom: 1px solid #f7f8fa;
+  align-items: flex-start;
+  cursor: pointer;
+  transition: background 0.15s;
 }
 
+.rank-item:hover {
+  background: #f7f8fa;
+}
+
+/* 热榜封面：3:4 小图，加载失败落浅灰占位 */
+.rank-cover {
+  position: relative;
+  flex: 0 0 56px;
+  width: 56px;
+  aspect-ratio: 3 / 4;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f2f3f5;
+}
+
+/**
+ * 排名角标：悬浮封面左上角。
+ * 独占一列会白吃 30px 横向空间，序号信息量就一个数字，放角标足够。
+ */
 .rank-no {
-  flex: 0 0 22px;
-  text-align: center;
-  font-size: 14px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 0 0 6px 0;
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+  font-size: 11px;
   font-weight: 600;
-  color: #8f959e;
-  line-height: 22px;
+  line-height: 18px;
+  text-align: center;
 }
 
 .rank-no.top-1 {
-  color: #f53f3f;
+  background: #f53f3f;
 }
 .rank-no.top-2 {
-  color: #ff7d00;
+  background: #ff7d00;
 }
 .rank-no.top-3 {
-  color: #f7ba1e;
+  background: #f7ba1e;
+  color: #4a3500;
+}
+
+.rank-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rank-cover-ph {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #c0c4cc;
+  background: linear-gradient(180deg, #f5f6f8 0%, #eef0f3 100%);
+}
+
+.rank-cover-ph .el-icon {
+  font-size: 18px;
 }
 
 .rank-main {
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .rank-title {
@@ -778,11 +1011,31 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 }
 
 .rank-stats {
-  margin-top: 3px;
+  margin-top: 4px;
   display: flex;
-  gap: 10px;
+  flex-wrap: nowrap;
+  gap: 8px;
   font-size: 13px;
   color: #646a73;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.rank-stats span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  /* 按内容排布，仅在极端长数字时收缩省略，而不是强制等分把「11.6w」截断 */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 与作品卡片指标同一套图标、同一档灰 */
+.rs-icon {
+  font-size: 13px;
+  color: #a6abb5;
 }
 
 /* ────────────────────── 选题池抽屉 ────────────────────── */
@@ -860,5 +1113,71 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   display: flex;
   justify-content: flex-end;
   margin-top: 10px;
+}
+
+/* ────────────────────── 选题详情 ────────────────────── */
+
+.td-title {
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: #1f2329;
+  word-break: break-word;
+}
+
+.td-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 13px;
+  color: #8f959e;
+  margin-bottom: 10px;
+}
+
+.td-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.td-tag {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #f2f5ff;
+  font-size: 12px;
+  color: #2b5aed;
+}
+
+.td-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2329;
+  margin-bottom: 6px;
+}
+
+.td-script {
+  font-size: 14px;
+  line-height: 1.8;
+  color: #4e5969;
+  background: #fafbfc;
+  border: 1px solid #eef0f3;
+  border-radius: 6px;
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.td-link {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.td-link a {
+  color: #2b5aed;
 }
 </style>

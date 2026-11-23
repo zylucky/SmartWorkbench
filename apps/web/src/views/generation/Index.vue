@@ -71,7 +71,7 @@ async function onRun(): Promise<void> {
       <!-- 参数表单 -->
       <section class="params">
         <div class="panel-title">参数</div>
-        <el-form label-position="top" size="small">
+        <el-form label-position="top">
           <el-form-item
             v-for="f in store.currentPipeline?.params ?? []"
             :key="f.key"
@@ -265,9 +265,9 @@ async function onRun(): Promise<void> {
 
 .help {
   margin-top: 2px;
-  font-size: 13px;
+  font-size: 14px;
   color: #8f959e;
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
 .steps {

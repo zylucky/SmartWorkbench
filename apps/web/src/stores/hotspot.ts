@@ -19,9 +19,9 @@ export const useHotspotStore = defineStore('hotspot', () => {
   const trackGroups = ref<TrackGroup[]>([]);
   const currentTrack = ref('小红书');
 
-  /** 作品列表平台（视频号已验证可用） */
+  /** 作品列表平台（视频号主源） */
   const platform = ref('shipinhao');
-  /** 热榜平台（红狐暂未开放视频号热榜端点，默认走抖音） */
+  /** 热榜平台。下拉只服务热榜 —— 红狐就两种源，作品区不需要跟着切 */
   const rankPlatform = ref('douyin');
 
   /** 作品列表 */
@@ -83,7 +83,13 @@ export const useHotspotStore = defineStore('hotspot', () => {
         rankDate: rankDate.value || undefined,
       });
     } catch (e) {
-      ranksError.value = e instanceof Error ? e.message : '加载热榜失败';
+      const msg = e instanceof Error ? e.message : '加载热榜失败';
+      // 视频号热榜端点上游未开放（404）是已知缺口：
+      // 不要把英文接口路径直接糊给用户
+      ranksError.value =
+        /likesRank/.test(msg) && /404|NOT_FOUND/i.test(msg)
+          ? '视频号热榜上游暂未开放，可先切到抖音查看热榜（作品列表不受影响）'
+          : msg;
       ranks.value = [];
     } finally {
       ranksLoading.value = false;
@@ -116,7 +122,7 @@ export const useHotspotStore = defineStore('hotspot', () => {
     trackGroups,
     currentTrack,
     platform,
-    rankPlatform,
+
     trackOptions,
     works,
     worksTotal,
@@ -134,6 +140,7 @@ export const useHotspotStore = defineStore('hotspot', () => {
     selectTrack,
     setSort,
     setRankDate,
+    rankPlatform,
     setRankPlatform,
   };
 });

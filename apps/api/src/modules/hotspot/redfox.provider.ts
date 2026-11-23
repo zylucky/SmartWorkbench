@@ -384,6 +384,42 @@ export class RedFoxProvider extends BaseProvider {
       }
 
       return payload;
+    } catch (e) {
+      // fetch 被 AbortController 中止时抛的是 DOMException(AbortError)，
+      // message 是英文的 "This operation was aborted" —— 直接冒到前端
+      // 会被当作业务错误原文展示。这里统一翻译成可读文案。
+      if (e instanceof ProviderError) throw e;
+
+      const raw = e instanceof Error ? e.message : String(e);
+      const isAbort =
+        e instanceof Error &&
+        (e.name === 'AbortError' || e.name === 'TimeoutError');
+
+      if (isAbort) {
+        throw new ProviderError(
+          'TIMEOUT',
+          `红狐接口 ${path} 响应超时（12 秒），请稍后重试`,
+          this.descriptor.id,
+          undefined,
+          true,
+          raw,
+        );
+      }
+
+      const isNetworkIssue =
+        /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|network/i.test(
+          raw,
+        );
+      throw new ProviderError(
+        'UPSTREAM_ERROR',
+        isNetworkIssue
+          ? '连接红狐服务失败，请检查网络后重试'
+          : `红狐接口 ${path} 请求失败：${raw}`,
+        this.descriptor.id,
+        undefined,
+        true,
+        raw,
+      );
     } finally {
       clearTimeout(timer);
     }

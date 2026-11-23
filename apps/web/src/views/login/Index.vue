@@ -59,7 +59,50 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div class="login-page">
+  <div ref="pageEl" class="login-page">
+    <!--
+      浅色水面背景（对齐 TikHub 登录页气质）：
+      近白底色上浮着几道「丝绸水光」—— 细长柔光条经 SVG 湍流液化边缘，
+      三组不同速度错向漂移，像水面光波在缓慢流动。纯装饰，pointer-events:none。
+    -->
+    <div class="flow-bg" aria-hidden="true">
+      <svg class="flow-defs">
+        <defs>
+          <!-- 湍流位移（静态）：把丝光条边缘「液化」成水波轮廓；
+               运动由外层 transform 漂移提供，保证丝滑 -->
+          <filter id="flowFluid" x="-15%" y="-15%" width="130%" height="130%">
+            <feTurbulence
+              type="fractalNoise"
+              baseFrequency="0.004 0.008"
+              numOctaves="3"
+              seed="11"
+              result="noise"
+            />
+            <feDisplacementMap
+              in="SourceGraphic"
+              in2="noise"
+              scale="80"
+              xChannelSelector="R"
+              yChannelSelector="G"
+            />
+          </filter>
+        </defs>
+      </svg>
+      <div class="flow-shift s1"><div class="flow-layer" /></div>
+      <div class="flow-shift s2"><div class="flow-layer flow-layer-alt" /></div>
+      <!-- 丝绸水光条：细长柔光，错向漂移 -->
+      <div class="flow-shift s3">
+        <div class="wisp w1" />
+        <div class="wisp w2" />
+        <div class="wisp w3" />
+        <div class="wisp w4" />
+        <div class="wisp w5" />
+      </div>
+      <div class="flow-shift s1">
+        <div class="wisp w6" />
+        <div class="wisp w7" />
+      </div>
+    </div>
     <div class="login-card">
       <section class="brand">
         <div class="brand-logo">
@@ -168,15 +211,241 @@ async function submit(): Promise<void> {
 
 <style scoped>
 .login-page {
+  position: relative;
   height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f5f7fa;
+  /* 浅色暖白底：整体保持明亮，星云水彩淡雅地浮在上面 */
+  background: linear-gradient(160deg, #f7f8fd 0%, #eef1fa 52%, #f3f1fb 100%);
   padding: 24px;
 }
 
+/* ────────────── 星云水波背景 ────────────── */
+
+.flow-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.flow-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+/* 漂移层：transform 动画 = 真正的「流动」，大尺寸慢速、三层错向 */
+.flow-shift {
+  position: absolute;
+  inset: -14%;
+  will-change: transform;
+}
+
+.s1 {
+  animation: flow-a 34s ease-in-out infinite;
+}
+
+.s2 {
+  animation: flow-b 42s ease-in-out infinite;
+}
+
+@keyframes flow-a {
+  0%,
+  100% {
+    transform: translate3d(-2.5%, -1.5%, 0) scale(1.06) rotate(-1.5deg);
+  }
+  50% {
+    transform: translate3d(3%, 2.5%, 0) scale(1.14) rotate(1.5deg);
+  }
+}
+
+@keyframes flow-b {
+  0%,
+  100% {
+    transform: translate3d(2.5%, 1.5%, 0) scale(1.12) rotate(1deg);
+  }
+  50% {
+    transform: translate3d(-3%, -2%, 0) scale(1.04) rotate(-2deg);
+  }
+}
+
+/*
+ * 星云水光网格：几团大面积柔光彼此重叠，经湍流位移「液化」轮廓，
+ * 看到的是一整片流动的水光，而不是一颗颗独立的「光圈」。
+ */
+.flow-layer {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      58% 52% at 18% 22%,
+      rgb(226 232 255 / 82%),
+      transparent 68%
+    ),
+    radial-gradient(
+      55% 50% at 82% 18%,
+      rgb(222 236 255 / 80%),
+      transparent 68%
+    ),
+    radial-gradient(
+      60% 56% at 74% 82%,
+      rgb(250 234 246 / 58%),
+      transparent 68%
+    ),
+    radial-gradient(
+      56% 52% at 22% 80%,
+      rgb(218 244 252 / 62%),
+      transparent 68%
+    ),
+    radial-gradient(
+      48% 46% at 50% 50%,
+      rgb(238 238 255 / 62%),
+      transparent 72%
+    ),
+    linear-gradient(150deg, #f4f6fd 0%, #eef1fa 48%, #f3f1fb 100%);
+  /* blur 调轻，湍流液化的水波纹理要能看出来 */
+  filter: url(#flowFluid) blur(16px);
+}
+
+/* 第二层换一组色重，交错流动时色彩互相穿插 */
+.flow-layer-alt {
+  background:
+    radial-gradient(
+      52% 58% at 70% 26%,
+      rgb(233 232 255 / 72%),
+      transparent 68%
+    ),
+    radial-gradient(
+      58% 48% at 28% 70%,
+      rgb(224 238 255 / 72%),
+      transparent 68%
+    ),
+    radial-gradient(
+      50% 55% at 85% 75%,
+      rgb(252 238 248 / 55%),
+      transparent 68%
+    ),
+    radial-gradient(46% 50% at 12% 30%, rgb(222 246 253 / 58%), transparent 68%);
+  opacity: 0.85;
+}
+
+/*
+ * 丝绸水光条：细长柔光（两端渐隐），经湍流液化边缘。
+ * 斜向排布 + 三层错向漂移 —— TikHub 登录页那种水面光波的质感。
+ */
+.wisp {
+  position: absolute;
+  border-radius: 50%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(255 255 255 / 88%) 30%,
+    rgb(255 255 255 / 92%) 55%,
+    transparent 100%
+  );
+  filter: url(#flowFluid) blur(18px);
+}
+
+.w1 {
+  width: 74vw;
+  height: 11vw;
+  left: -12%;
+  top: 14%;
+  transform: rotate(-24deg);
+}
+
+.w2 {
+  width: 56vw;
+  height: 8vw;
+  left: 38%;
+  top: 30%;
+  transform: rotate(-18deg);
+  opacity: 0.8;
+}
+
+.w3 {
+  width: 66vw;
+  height: 13vw;
+  left: 6%;
+  top: 58%;
+  transform: rotate(-28deg);
+  opacity: 0.9;
+}
+
+.w4 {
+  width: 48vw;
+  height: 7vw;
+  left: 46%;
+  top: 72%;
+  transform: rotate(-21deg);
+  opacity: 0.75;
+}
+
+.w5 {
+  width: 58vw;
+  height: 9vw;
+  left: -8%;
+  top: 84%;
+  transform: rotate(-15deg);
+  opacity: 0.7;
+}
+
+.w6 {
+  width: 52vw;
+  height: 8vw;
+  left: 30%;
+  top: 44%;
+  transform: rotate(-30deg);
+  opacity: 0.65;
+}
+
+.w7 {
+  width: 44vw;
+  height: 6vw;
+  left: 52%;
+  top: 8%;
+  transform: rotate(-26deg);
+  opacity: 0.6;
+}
+
+/* 划开层里的水光更白更亮，滑过时「拨开」露出亮水光 */
+
+/* 第三组漂移：比 s1/s2 更慢、幅度更小，形成层次流速差 */
+.s3 {
+  animation: flow-c 48s ease-in-out infinite;
+}
+
+@keyframes flow-c {
+  0%,
+  100% {
+    transform: translate3d(-1.5%, 1%, 0) rotate(0.6deg);
+  }
+  50% {
+    transform: translate3d(2%, -1.5%, 0) rotate(-0.8deg);
+  }
+}
+
+/* 划开层：更浓郁的水流，只在鼠标附近极软地显形（超大渐变、无硬边） */
+
+/*
+ * 水波拖尾：椭圆柔光，惯性跟随（lerp 在 JS 里做），
+ * 朝运动方向轻微拉长 —— 划过水面留下的那道亮痕。
+ */
+
+@media (prefers-reduced-motion: reduce) {
+  .s1,
+  .s2,
+  .s3 {
+    animation: none !important;
+  }
+}
+
 .login-card {
+  position: relative;
+  z-index: 3;
   display: grid;
   grid-template-columns: 1.1fr 1fr;
   width: 100%;
@@ -186,6 +455,8 @@ async function submit(): Promise<void> {
   border-radius: 16px;
   border: 1px solid #e5e6eb;
   overflow: hidden;
+  /* 浅色背景上一层轻投影即可，重了会脏 */
+  box-shadow: 0 20px 50px rgb(15 23 42 / 10%);
 }
 
 .brand {

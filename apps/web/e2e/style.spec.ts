@@ -91,6 +91,14 @@ async function detectContainerOverflow(page: Page): Promise<string[]> {
       if (style.overflow === 'visible' || style.overflowY === 'visible') {
         continue; // 允许可见溢出的容器不做检查
       }
+
+      /*
+       * 可滚动容器（服务配置页左右两栏是独立滚动的）：
+       * 内容比可视区高是设计行为，用户滚一下就能看到，
+       * 不属于「子元素被挤出容器」。只有滚不动还超出的才是布局缺陷。
+       */
+      if (c.scrollHeight > c.clientHeight + 1) continue;
+
       const cRect = c.getBoundingClientRect();
       for (const child of c.children) {
         const r = child.getBoundingClientRect();

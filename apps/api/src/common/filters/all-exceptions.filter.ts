@@ -101,7 +101,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof Error) {
       return {
         code: 'UNKNOWN',
-        message: exception.message || '服务内部错误',
+        message: humanizeRuntimeError(exception) || '服务内部错误',
         status: HttpStatus.INTERNAL_SERVER_ERROR,
         detail: exception.stack,
       };
@@ -156,4 +156,34 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (status >= 500) return 'UPSTREAM_ERROR';
     return 'UNKNOWN';
   }
+}
+
+/**
+ * 把运行时抛出的英文错误翻译成用户可读的中文。
+ *
+ * 典型来源：undici/fetch 的 AbortError（"This operation was aborted"）、
+ * axios 的 "timeout of Xms exceeded"、系统网络错误码。
+ * 翻不出来的走调用方的兜底文案，原始信息保留在日志与 detail 里。
+ */
+function humanizeRuntimeError(e: Error): string {
+  const msg = e.message || '';
+  if (
+    e.name === 'AbortError' ||
+    e.name === 'TimeoutError' ||
+    /aborted/i.test(msg)
+  ) {
+    return '请求超时，请稍后重试';
+  }
+  if (/timeout of \d+ms exceeded/i.test(msg)) {
+    return '请求超时，请稍后重试';
+  }
+  if (
+    /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(
+      msg,
+    )
+  ) {
+    return '连接上游服务失败，请检查网络后重试';
+  }
+  // 含中文的消息认为是我们自己抛的（后端文案都是中文），原样透出
+  return /[\u4e00-\u9fa5]/.test(msg) ? msg : '';
 }

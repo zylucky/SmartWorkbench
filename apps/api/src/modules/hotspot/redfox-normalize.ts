@@ -151,6 +151,9 @@ export function toRankItem(raw: Record<string, unknown>, index = 0): RankItem {
     likeCount: num(raw.likeCount),
     commentCount: num(raw.commentCount),
     shareCount: num(raw.shareCount ?? raw.forwardCount ?? raw.repostCount),
+    coverUrl:
+      str(raw.coverUrl ?? raw.thumbUrl ?? raw.cover ?? raw.imageUrl ?? '') ||
+      undefined,
     workUrl: str(raw.workUrl ?? raw.videoUrl ?? '') || undefined,
   };
 }

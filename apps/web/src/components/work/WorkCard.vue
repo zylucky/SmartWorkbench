@@ -18,6 +18,8 @@ defineEmits<{
   (e: 'extract', work: Work): void;
   /** 收藏到选题池 */
   (e: 'collect', work: Work): void;
+  /** 点卡片打开站内详情 */
+  (e: 'detail', work: Work): void;
 }>();
 
 /**
@@ -70,7 +72,7 @@ function openWork(): void {
 </script>
 
 <template>
-  <article class="work-card">
+  <article class="work-card" @click="$emit('detail', work)">
     <div class="cover">
       <img
         v-if="!showPlaceholder"
@@ -109,15 +111,17 @@ function openWork(): void {
       <!-- 操作区推到底部：标签数量不同的卡片底部也不留空 -->
       <div class="footer">
         <div class="actions">
-          <el-button size="small" text @click="openWork">打开作品</el-button>
-          <el-button size="small" plain @click="$emit('collect', work)">
+          <el-button size="small" text @click.stop="openWork"
+            >打开作品</el-button
+          >
+          <el-button size="small" plain @click.stop="$emit('collect', work)">
             收藏
           </el-button>
           <el-button
             size="small"
             type="primary"
             plain
-            @click="$emit('extract', work)"
+            @click.stop="$emit('extract', work)"
           >
             AI解析生成文案
           </el-button>
@@ -129,6 +133,7 @@ function openWork(): void {
 
 <style scoped>
 .work-card {
+  cursor: pointer;
   display: flex;
   flex-direction: column;
   height: 100%;

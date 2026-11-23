@@ -16,7 +16,12 @@ const router = useRouter();
 const auth = useAuthStore();
 
 const bare = computed(
-  () => route.meta.public === true || route.name === 'change-password',
+  () =>
+    // matched 为空 = 首次路由还没解析完：此时不要渲染外壳，
+    // 否则刷新登录页会先闪出顶栏 logo 与导航（见 main.ts 的 isReady）
+    route.matched.length === 0 ||
+    route.meta.public === true ||
+    route.name === 'change-password',
 );
 
 const visibleMenus = computed<MenuNode[]>(() => auth.menus);

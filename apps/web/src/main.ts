@@ -24,4 +24,11 @@ for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
   app.component(key, component);
 }
 
-app.mount('#app');
+/*
+ * 等首次路由解析完再挂载。
+ *
+ * 直接用 app.mount() 时首帧的 route 还是未解析状态（matched 为空），
+ * App.vue 会按「非公开页」渲染外壳 —— 刷新 /login 时会先闪一下
+ * 顶栏 logo 与导航，再切回登录页。等 isReady 后首帧就是正确布局。
+ */
+void router.isReady().then(() => app.mount('#app'));

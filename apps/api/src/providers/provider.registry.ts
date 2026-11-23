@@ -79,6 +79,7 @@ export class ProviderRegistry {
   async upsertConfig(config: ProviderConfig): Promise<void> {
     const list = this.configs.get(config.providerId) ?? [];
     const idx = list.findIndex((c) => c.id === config.id);
+    const isNew = idx < 0;
     if (idx >= 0) list[idx] = config;
     else list.push(config);
     this.configs.set(config.providerId, list);
@@ -92,6 +93,42 @@ export class ProviderRegistry {
         `保存服务配置到数据库失败，仅保留在内存中: ${
           e instanceof Error ? e.message : String(e)
         }`,
+      );
+    }
+
+    // 新建配置自动并入既有路由链（追加到末尾=备用位）——
+    // 用户配好 Key 就该生效，不该再去路由链里手动拖一次。
+    // 更新已有配置不动链，避免覆盖用户手工调整的降级顺序。
+    if (isNew) await this.attachToRoutes(config);
+  }
+
+  /**
+   * 把新配置挂到它声明能力的路由链末尾。
+   *
+   * 追加而不是插队：后配的默认当备用（符合「现有红狐为主、新增做备」的心智）；
+   * 想调主备顺序去「能力路由链」里拖。没有路由记录的能力走默认按优先级排序。
+   */
+  private async attachToRoutes(config: ProviderConfig): Promise<void> {
+    for (const capability of config.enabledCapabilities) {
+      const route = this.routes.get(capability);
+      if (!route || route.chain.includes(config.id)) continue;
+
+      const next: CapabilityRoute = {
+        ...route,
+        chain: [...route.chain, config.id],
+      };
+      this.routes.set(capability, next);
+      try {
+        await this.store.saveRoute(next);
+      } catch (e) {
+        this.logger.warn(
+          `保存能力路由失败（内存中已更新）: ${
+            e instanceof Error ? e.message : String(e)
+          }`,
+        );
+      }
+      this.logger.log(
+        `新配置 ${config.id} 已追加到能力 ${capability} 的路由链末尾（备用位）`,
       );
     }
   }

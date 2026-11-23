@@ -100,7 +100,7 @@ instance.interceptors.response.use(
       return Promise.reject(
         new ApiRequestError(
           payload.code,
-          payload.message || CODE_MESSAGES[payload.code],
+          translateRuntimeMsg(payload.message || CODE_MESSAGES[payload.code]),
           payload.requestId ?? requestId,
           payload.detail,
         ),
@@ -172,6 +172,20 @@ export async function del<T>(
 }
 
 export { instance as http };
+
+/**
+ * 兜底翻译：后端个别链路（或旧版本）可能把 undici 的英文
+ * "This operation was aborted" 之类的运行时错误直接透传过来，
+ * 这里统一换成中文，避免用户在列表空态里看到英文堆栈味文案。
+ */
+function translateRuntimeMsg(msg: string): string {
+  if (/aborted|AbortError/i.test(msg)) return '请求超时，请稍后重试';
+  if (/timeout of \d+ms exceeded/i.test(msg)) return '请求超时，请稍后重试';
+  if (/Failed to fetch|Network Error|ECONNRESET|ETIMEDOUT/i.test(msg)) {
+    return '连接服务失败，请检查网络后重试';
+  }
+  return msg;
+}
 
 /** 登录态失效：清理本地状态并跳登录页（保留原地址便于回跳） */
 async function handleUnauthorized(): Promise<void> {

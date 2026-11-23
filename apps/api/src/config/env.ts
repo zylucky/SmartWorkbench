@@ -68,7 +68,8 @@ const envSchema = z.object({
   // —— 本地开发默认值（生产环境一律走配置页）——
   LLM_BASE_URL: z.string().default('https://api.deepseek.com/v1'),
   LLM_API_KEY: z.string().default(''),
-  LLM_MODEL: z.string().default('deepseek-chat'),
+  /** deepseek-chat 已于 2026-07-24 下线，现行别名是 deepseek-flash */
+  LLM_MODEL: z.string().default('deepseek-flash'),
 
   TTS_BASE_URL: z
     .string()

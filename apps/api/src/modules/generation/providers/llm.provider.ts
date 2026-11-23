@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   asRecord,
   pickArray,
@@ -26,6 +26,8 @@ import {
  */
 @Injectable()
 export class OpenAICompatProvider extends BaseProvider {
+  private readonly logger = new Logger(OpenAICompatProvider.name);
+
   readonly descriptor: ProviderDescriptor = {
     id: 'llm-openai-compat',
     label: '大模型（OpenAI 兼容）',
@@ -78,9 +80,9 @@ export class OpenAICompatProvider extends BaseProvider {
         label: '模型',
         type: 'text',
         required: true,
-        defaultValue: 'deepseek-chat',
+        defaultValue: 'deepseek-flash',
         helpText:
-          '按服务商填写。DeepSeek: deepseek-chat ｜ 通义: qwen-plus ｜ 智谱: glm-4-flash',
+          '按服务商填写。DeepSeek: deepseek-flash（deepseek-chat/reasoner 已于 2026-07 下线）｜ 通义: qwen-plus ｜ 智谱: glm-4-flash',
       },
       {
         key: 'temperature',
@@ -112,6 +114,25 @@ export class OpenAICompatProvider extends BaseProvider {
     requiresPaidKey: true,
   };
 
+  /**
+   * 模型别名解析。
+   *
+   * deepseek-chat / deepseek-reasoner 已于 2026-07-24 官方下线，
+   * 但存量配置里还存着旧名 —— 直接透传会被上游 400。
+   * 这里静默映射到现行模型，避免用户被迫手动改配置。
+   */
+  private resolveModel(raw: string | undefined): string {
+    const model = (raw || '').trim();
+    if (!model) return 'deepseek-flash';
+    if (model === 'deepseek-chat' || model === 'deepseek-reasoner') {
+      this.logger.warn(
+        `配置里的模型「${model}」已被 DeepSeek 下线，自动切换为 deepseek-flash`,
+      );
+      return 'deepseek-flash';
+    }
+    return model;
+  }
+
   override async invoke(
     operation: string,
     input: unknown,
@@ -123,7 +144,7 @@ export class OpenAICompatProvider extends BaseProvider {
       /\/$/,
       '',
     );
-    const model = opts.model || 'deepseek-chat';
+    const model = this.resolveModel(opts.model);
 
     const messages = this.buildMessages(operation, input, opts.systemPrompt);
 

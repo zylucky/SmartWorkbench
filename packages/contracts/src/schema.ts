@@ -243,6 +243,8 @@ export const rankItemSchema = z.object({
   likeCount: z.number().int().default(0),
   commentCount: z.number().int().default(0),
   shareCount: z.number().int().default(0),
+  /** 封面图（部分上游/降级源不返回） */
+  coverUrl: z.string().optional(),
   workUrl: z.string().optional(),
   /**
    * 数据来源标识。
