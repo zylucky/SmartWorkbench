@@ -16,21 +16,161 @@
       body {
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
           'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-        background: #f5f7fa;
+        /* 与登录页同一套浅色底，启动不闪色 */
+        background: linear-gradient(160deg, #f7f8fd 0%, #eef1fa 52%, #f3f1fb 100%);
         color: #1f2329;
       }
+
+      /*
+       * 启动占位：品牌 Logo 呼吸动效。
+       * 不用转圈/Skeleton —— 让 Logo 自己「呼吸」：三条白色色块依次轻微起伏，
+       * 底下垫一层脉动光晕，观感安静且和品牌一致。
+       */
       #app-loading {
         display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
         height: 100vh;
-        color: #8f959e;
+        gap: 20px;
+      }
+      .load-mark-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 76px;
+        height: 76px;
+      }
+      /* 光晕：Logo 背后的柔光呼吸 */
+      .load-mark-wrap::before {
+        content: '';
+        position: absolute;
+        inset: -6px;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          rgb(43 90 237 / 28%) 0%,
+          rgb(43 90 237 / 10%) 45%,
+          transparent 70%
+        );
+        animation: load-glow 2.4s ease-in-out infinite;
+      }
+      .load-mark {
+        position: relative;
+        width: 54px;
+        height: 54px;
+        display: block;
+        animation: load-float 2.4s ease-in-out infinite;
+      }
+      /* 三条色块依次起伏（transform-box 让缩放围绕自身底部） */
+      .load-mark .bar {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: load-bar 1.5s ease-in-out infinite;
+      }
+      .load-mark .bar-1 {
+        animation-delay: 0s;
+      }
+      .load-mark .bar-2 {
+        animation-delay: 0.16s;
+      }
+      .load-mark .bar-3 {
+        animation-delay: 0.32s;
+      }
+      .load-text {
         font-size: 14px;
+        letter-spacing: 0.8px;
+        color: #8f959e;
+      }
+
+      @keyframes load-bar {
+        0%,
+        100% {
+          transform: scaleY(0.72);
+          opacity: 0.7;
+        }
+        45% {
+          transform: scaleY(1);
+          opacity: 1;
+        }
+      }
+      @keyframes load-float {
+        0%,
+        100% {
+          transform: translateY(0);
+        }
+        50% {
+          transform: translateY(-2px);
+        }
+      }
+      @keyframes load-glow {
+        0%,
+        100% {
+          opacity: 0.55;
+          transform: scale(0.92);
+        }
+        50% {
+          opacity: 1;
+          transform: scale(1.06);
+        }
+      }
+
+      /* 系统偏好减少动效：静态展示即可 */
+      @media (prefers-reduced-motion: reduce) {
+        .load-mark,
+        .load-mark .bar,
+        .load-mark-wrap::before {
+          animation: none;
+        }
       }
     </style>
   </head>
   <body>
-    <div id="app"><div id="app-loading">智能工作台加载中…</div></div>
+    <div id="app">
+      <div id="app-loading">
+        <div class="load-mark-wrap">
+          <svg
+            class="load-mark"
+            viewBox="0 0 28 28"
+            fill="none"
+            aria-hidden="true"
+          >
+            <rect x="1.5" y="1.5" width="25" height="25" rx="7" fill="#2B5AED" />
+            <rect
+              class="bar bar-1"
+              x="5.5"
+              y="5.5"
+              width="4"
+              height="17"
+              rx="1.5"
+              fill="#fff"
+            />
+            <rect
+              class="bar bar-2"
+              x="12"
+              y="5.5"
+              width="10.5"
+              height="7"
+              rx="1.5"
+              fill="#fff"
+              fill-opacity="0.92"
+            />
+            <rect
+              class="bar bar-3"
+              x="12"
+              y="15.5"
+              width="10.5"
+              height="7"
+              rx="1.5"
+              fill="#fff"
+              fill-opacity="0.65"
+            />
+          </svg>
+        </div>
+        <div class="load-text">智能工作台 · 加载中</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -67,8 +67,11 @@ export class RedFoxProvider extends BaseProvider {
         required: true,
         secret: true,
         placeholder: 'ak_xxxxxxxx',
-        helpText:
-          '在 https://redfox.hk/settings/api-keys 注册获取，新用户有免费积分',
+        helpText: '注册后在设置里生成 API Key，新用户有免费积分',
+        link: {
+          label: '去申请 Key',
+          url: 'https://redfox.hk/settings/api-keys',
+        },
       },
       {
         key: 'baseUrl',

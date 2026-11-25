@@ -26,7 +26,7 @@ export const CAPABILITIES = [
   'asr.transcribe', // 语音转文字
   'image.generate', // 文生图
   'video.generate', // 文生视频 / 图生视频
-  // —— 数字人（MVP 不启用，能力先预留，后期接回零改动）——
+  // —— 数字人（火山 OmniHuman / 腾讯数智人 / 阿里 ICE，按配置路由）——
   'avatar.render', // 形象渲染（口型驱动）
   // —— 成片 ——
   'video.compose', // 字幕/配乐/合成出片
@@ -51,7 +51,7 @@ export const CAPABILITY_META = {
   'asr.transcribe': { label: '语音转写', group: '生成' },
   'image.generate': { label: '文生图', group: '生成' },
   'video.generate': { label: '文生视频', group: '生成' },
-  'avatar.render': { label: '数字人渲染', group: '数字人（预留）' },
+  'avatar.render': { label: '数字人渲染', group: '数字人' },
   'video.compose': { label: '合成出片', group: '成片' },
   'publish.video': { label: '视频发布', group: '分发' },
   'storage.upload': { label: '对象存储', group: '分发' },
@@ -78,13 +78,47 @@ export const providerFieldSpecSchema = z.object({
   placeholder: z.string().optional(),
   helpText: z.string().optional(),
   options: z
-    .array(z.object({ label: z.string(), value: z.string() }))
+    .array(
+      z.object({
+        label: z.string(),
+        value: z.string(),
+        /** 该选项对应的申请/控制台入口（多服务商字段专用） */
+        link: z.string().url().optional(),
+        /** 选中该项时自动带出的其它字段默认值（切换服务商时联动） */
+        defaults: z.record(z.string(), z.unknown()).optional(),
+        /**
+         * 只在另一个字段取到指定值时出现。
+         * 用于「音色/模型随服务商过滤」，避免把 A 家的音色选到 B 家上。
+         */
+        when: z
+          .object({
+            field: z.string(),
+            values: z.array(z.string()),
+          })
+          .optional(),
+      }),
+    )
     .optional(),
   /** password 类型：存的是密文，接口永不回传明文 */
   secret: z.boolean().optional(),
   defaultValue: z.unknown().optional(),
+  /** 该字段去哪获取（控制台页面），前端渲染成「去获取 →」 */
+  link: z.object({ label: z.string(), url: z.string().url() }).optional(),
+  /** 候选值可由后端接口实时拉取（如数字人形象、发音人） */
+  dynamicOptions: z.boolean().optional(),
+  /** 是否允许输入候选项之外的自定义值，默认 true */
+  allowCustom: z.boolean().optional(),
 });
 export type ProviderFieldSpec = z.infer<typeof providerFieldSpecSchema>;
+
+/** 运行时拉取的候选项（数字人形象、发音人、桶…） */
+export const providerOptionSchema = z.object({
+  label: z.string(),
+  value: z.string(),
+  /** 补充说明，如形象的分辨率 / 音色的性别 */
+  hint: z.string().optional(),
+});
+export type ProviderOption = z.infer<typeof providerOptionSchema>;
 
 /** 运行时调用上下文 */
 export const invokeContextSchema = z.object({
@@ -109,6 +143,10 @@ export const providerDescriptorSchema = z.object({
   operations: z.record(capabilitySchema, z.array(z.string())),
   fields: z.array(providerFieldSpecSchema),
   docsUrl: z.string().url().optional(),
+  /** 开通/申请入口：控制台页面，前端渲染成按钮，不在站内重复写文档 */
+  applyUrl: z.string().url().optional(),
+  /** 三步以内的开通顺序（纯文本提示，不做成长文档） */
+  setupSteps: z.array(z.string()).optional(),
   /** 备注：计费方式、限流、是否需要实名 */
   notes: z.string().optional(),
   requiresPaidKey: z.boolean().optional(),
@@ -413,6 +451,8 @@ export const RUN_STATUSES = [
   'pending',
   'running',
   'success',
+  /** 完成但部分可选步骤失败（如字幕识别降级） */
+  'partial',
   'failed',
 ] as const;
 export const runStatusSchema = z.enum(RUN_STATUSES);

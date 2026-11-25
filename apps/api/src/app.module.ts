@@ -16,6 +16,7 @@ import { EnvProviderBootstrap } from './modules/providers/env-provider.bootstrap
 import { HealthModule } from './modules/health/health.module';
 import { ComposeModule } from './modules/compose/compose.module';
 import { PublishModule } from './modules/publish/publish.module';
+import { StorageModule } from './modules/storage/storage.module';
 import { TopicsModule } from './modules/topics/topics.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -66,6 +67,8 @@ import { AuditModule } from './modules/audit/audit.module';
     ProvidersModule,
     ComposeModule,
     PublishModule,
+
+    StorageModule,
     TopicsModule,
     JobsModule,
     UsersModule,

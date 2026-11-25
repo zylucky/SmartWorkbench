@@ -66,6 +66,7 @@ const STATUS_LABEL: Record<RunStatus, string> = {
   pending: '排队中',
   running: '执行中',
   success: '已完成',
+  partial: '部分降级',
   failed: '失败',
 };
 
@@ -76,6 +77,7 @@ const STATUS_TYPE: Record<
   pending: 'info',
   running: 'warning',
   success: 'success',
+  partial: 'warning',
   failed: 'danger',
 };
 

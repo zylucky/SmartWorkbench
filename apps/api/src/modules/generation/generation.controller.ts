@@ -7,14 +7,83 @@ import {
   type RunPipelineRequest,
 } from '@shuzi/contracts';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import { OrchestratorService } from './orchestrator.service';
+import { OrchestratorService, type RunResult } from './orchestrator.service';
+import { ProviderRegistry } from '../../providers/provider.registry';
 import { RequirePermission } from '../auth/auth.decorators';
 import { BUILTIN_PIPELINES, getPipeline } from './pipelines';
 
 @Controller('api/v1/generation')
 @RequirePermission('generation:run')
 export class GenerationController {
-  constructor(private readonly orchestrator: OrchestratorService) {}
+  constructor(
+    private readonly orchestrator: OrchestratorService,
+    private readonly registry: ProviderRegistry,
+  ) {}
+
+  /**
+   * 各能力的可用性（是否有「启用且密钥齐全」的配置）。
+   *
+   * 生成页用它做前置检查：缺 TTS Key 时提前告知，而不是跑一半才失败。
+   */
+  @Get('capabilities')
+  capabilities(): {
+    items: Array<{
+      capability: string;
+      available: boolean;
+      providers: string[];
+    }>;
+  } {
+    return { items: this.registry.capabilityStatus() };
+  }
+
+  /**
+   * 生成页「音色」下拉的数据源。
+   *
+   * 生成页只是「临时覆盖」，真正的兜底音色在服务配置里：这里把当前
+   * TTS 路由会用到的那份配置、它的服务商与音色清单一起返回，前端据此
+   * 渲染下拉 —— 避免让用户手抄一个可能属于别家厂商的音色 ID。
+   */
+  @Get('voices')
+  voices(): {
+    available: boolean;
+    configName?: string;
+    vendor?: string;
+    defaultVoice?: string;
+    voices: Array<{ label: string; value: string }>;
+  } {
+    const chain = this.registry.getRoute('tts.synthesize')?.chain ?? [];
+    const enabled = this.registry
+      .listConfigs()
+      .filter(
+        (c) => c.enabled && c.enabledCapabilities.includes('tts.synthesize'),
+      );
+    const ordered = [
+      ...chain
+        .map((id) => this.registry.getConfig(id))
+        .filter((c): c is NonNullable<typeof c> => Boolean(c)),
+      ...enabled.filter((c) => !chain.includes(c.id)),
+    ];
+    const config = ordered[0];
+    if (!config) return { available: false, voices: [] };
+
+    const impl = this.registry.getProvider(config.providerId);
+    const field = impl?.descriptor.fields.find((f) => f.key === 'defaultVoice');
+    const inferred = impl?.inferOptions?.(config.options) ?? {};
+    const vendor = String(
+      inferred.vendor ?? config.options.vendor ?? '',
+    ).trim();
+    const voices = (field?.options ?? [])
+      .filter((o) => !o.when || o.when.values.includes(vendor))
+      .map((o) => ({ label: o.label, value: o.value }));
+
+    return {
+      available: voices.length > 0,
+      configName: config.name,
+      vendor: vendor || impl?.descriptor.label,
+      defaultVoice: String(config.options.defaultVoice ?? ''),
+      voices,
+    };
+  }
 
   /** 可用管线列表 */
   @Get('pipelines')
@@ -48,11 +117,13 @@ export class GenerationController {
     if (!pipeline) {
       throw new Error(`未知管线: ${id}`);
     }
-    return this.orchestrator.run(pipeline, body.params, {
+    const startedAt = new Date();
+    const result = await this.orchestrator.run(pipeline, body.params, {
       requestId: `gen-${randomUUID()}`,
       userId: 'demo',
       timeoutMs: 600_000,
     });
+    return toRunView(result, pipeline.steps, startedAt);
   }
 
   /**
@@ -128,4 +199,88 @@ function estimateSegments(params: Record<string, unknown>): number {
 
 function estimateDuration(stepCount: number): number {
   return Math.round(15 + stepCount * 8);
+}
+
+/* ────────────────────── 结果映射 ────────────────────── */
+
+/** 把编排结果映射成契约 Run 形态：前端按 id/label/status 直接渲染 */
+function toRunView(
+  result: RunResult,
+  steps: Array<{ id: string; label: string; optional?: boolean }>,
+  startedAt: Date,
+): Record<string, unknown> {
+  const byId = new Map(result.steps.map((s) => [s.stepId, s]));
+  // 中断位置：status=failed 时第一个没有结果的必选步骤就是失败点
+  const abortedAt =
+    result.status === 'failed'
+      ? steps.find((s) => !byId.has(s.id))?.id
+      : undefined;
+
+  return {
+    runId: result.requestId,
+    pipelineId: result.pipelineId,
+    status: result.status,
+    steps: steps.map((s) => {
+      const r = byId.get(s.id);
+      if (r) {
+        return {
+          id: s.id,
+          label: s.label,
+          // 可选步骤失败 → 该步 failed，但整体是 partial（前端会提示「部分降级」）
+          status: r.status,
+          detail: r.error,
+        };
+      }
+      if (s.id === abortedAt) {
+        return {
+          id: s.id,
+          label: s.label,
+          status: 'failed',
+          detail: result.error,
+        };
+      }
+      return { id: s.id, label: s.label, status: 'pending' };
+    }),
+    outputUrl: findUrl(result.output),
+    error: result.error ? splitError(result.error) : undefined,
+    cost: result.totalEstimatedCost?.amount,
+    startedAt: startedAt.toISOString(),
+    finishedAt: new Date().toISOString(),
+  };
+}
+
+/** "[CONFIG_MISSING] xxx" → { code, message }；无前缀则归为 UNKNOWN */
+function splitError(raw: string): { code: string; message: string } {
+  const m = /^\[([A-Z_]+)\]\s*([\s\S]*)$/.exec(raw);
+  if (!m) return { code: 'UNKNOWN', message: raw };
+  return { code: m[1] as string, message: (m[2] as string).trim() || raw };
+}
+
+/** 在产物里找第一个可用的视频/音频地址 */
+function findUrl(value: unknown, depth = 0): string | undefined {
+  if (depth > 4 || value === null || value === undefined) return undefined;
+  if (typeof value === 'string') {
+    return /^https?:\/\//.test(value) || value.startsWith('/')
+      ? value
+      : undefined;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = findUrl(item, depth + 1);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    for (const key of ['url', 'videoUrl', 'audioUrl', 'fileUrl', 'path']) {
+      const hit = findUrl(obj[key], depth + 1);
+      if (hit) return hit;
+    }
+    for (const v of Object.values(obj)) {
+      const hit = findUrl(v, depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
 }

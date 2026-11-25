@@ -20,7 +20,9 @@ const MD = join(root, 'docs/user-manual.md');
 const OUT = join(root, 'docs/user-manual.html');
 
 const md = readFileSync(MD, 'utf8');
-const lines = md.split('\n');
+// 兼容 CRLF：Windows 下文本工具容易把文件写成 \r\n，
+// 而 `.*$` 不匹配 \r，会让标题分支失配（曾导致死循环）
+const lines = md.split(/\r?\n/);
 
 /** 标题 → 锚点（对齐 GitHub 风格，便于目录跳转） */
 function slugify(text) {
@@ -119,9 +121,7 @@ while (i < lines.length) {
     );
     html.push('<tbody>');
     for (const r of body) {
-      html.push(
-        `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`,
-      );
+      html.push(`<tr>${r.map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`);
     }
     html.push('</tbody></table>');
     continue;
@@ -130,8 +130,12 @@ while (i < lines.length) {
   // 引用
   if (line.startsWith('>')) {
     const buf = [];
-    while (i < lines.length && (lines[i].startsWith('>') || lines[i].trim() === '')) {
-      if (lines[i].trim() === '' && !(lines[i + 1] ?? '').startsWith('>')) break;
+    while (
+      i < lines.length &&
+      (lines[i].startsWith('>') || lines[i].trim() === '')
+    ) {
+      if (lines[i].trim() === '' && !(lines[i + 1] ?? '').startsWith('>'))
+        break;
       buf.push(lines[i].replace(/^>\s?/, ''));
       i++;
     }
@@ -153,7 +157,11 @@ while (i < lines.length) {
         continue;
       }
       const para = [];
-      while (j < buf.length && buf[j].trim() !== '' && !buf[j].trim().startsWith('- ')) {
+      while (
+        j < buf.length &&
+        buf[j].trim() !== '' &&
+        !buf[j].trim().startsWith('- ')
+      ) {
         para.push(buf[j].trim());
         j++;
       }
@@ -214,6 +222,12 @@ while (i < lines.length) {
   ) {
     para.push(lines[i].trim());
     i++;
+  }
+  if (para.length === 0) {
+    // 兜底：任何没被上面分支消费的行都当普通段落，绝不让 i 停住
+    html.push(`<p>${inline(line.trim())}</p>`);
+    i++;
+    continue;
   }
   html.push(`<p>${inline(para.join(' '))}</p>`);
 }

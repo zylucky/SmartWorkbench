@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -18,6 +19,8 @@ import {
   type ProviderConfigView,
   type ProviderDescriptor,
   type ProviderHealthView,
+  type ProviderOption,
+  ProviderError,
 } from '@shuzi/contracts';
 import { RequirePermission } from '../auth/auth.decorators';
 import { ProviderRegistry } from '../../providers/provider.registry';
@@ -70,18 +73,38 @@ export class ProvidersController {
   ): Promise<ProviderConfigView> {
     const existing = this.registry.getConfig(id);
 
-    // 已存在的配置：secrets 为空表示「保持原密钥不变」
-    const secretsToStore =
-      body.secrets && Object.keys(body.secrets).length > 0
-        ? body.secrets
-        : this.decryptIfAny(existing);
+    // 声明的密钥字段一律进密文，绝不允许以明文躺在 options 里
+    const secretFields =
+      this.registry
+        .getDescriptor(body.providerId)
+        ?.fields.filter((f) => f.secret) ?? [];
+    const inputOptions = { ...(body.options ?? {}) };
+    const inputSecrets = { ...(body.secrets ?? {}) };
+    const existingOptions = { ...(existing?.options ?? {}) };
+    for (const f of secretFields) {
+      // 历史数据：早期把 Token 当普通字段存进了 options，这里迁移成密文；
+      // 表单没重填时也要沿用旧值，否则保存一次就把令牌弄丢了
+      const legacy = inputOptions[f.key] ?? existingOptions[f.key];
+      if (typeof legacy === 'string' && legacy.trim() && !inputSecrets[f.key]) {
+        inputSecrets[f.key] = legacy;
+      }
+      delete inputOptions[f.key];
+      delete existingOptions[f.key];
+    }
+
+    // 已存在的配置：没填的密钥沿用旧值，填了的才覆盖。
+    // 不能整体替换 —— 只改 AK 不填 SK 时会把 SK 弄丢。
+    const secretsToStore = {
+      ...this.decryptIfAny(existing),
+      ...inputSecrets,
+    };
 
     const config: ProviderConfig = {
       id,
       providerId: body.providerId,
       name: body.name,
       encryptedSecrets: this.secrets.encrypt(secretsToStore),
-      options: { ...(existing?.options ?? {}), ...(body.options ?? {}) },
+      options: { ...existingOptions, ...inputOptions },
       enabledCapabilities:
         body.enabledCapabilities ?? existing?.enabledCapabilities ?? [],
       priority: body.priority ?? existing?.priority ?? 100,
@@ -92,6 +115,64 @@ export class ProvidersController {
 
     await this.registry.upsertConfig(config);
     return this.toView(config);
+  }
+
+  /**
+   * 实时拉取字段候选值。
+   *
+   * 典型场景：阿里云数字人的形象 / 发音人 —— 让用户去控制台抄一串 ID，
+   * 抄错一次就报错一次，不如直接列出来让他选。
+   *
+   * 允许**保存前**调用：直接接受表单里填的 Key（不必先落库），
+   * 密码框留空时用已保存配置的密钥补齐。
+   */
+  @Post('options')
+  @RequirePermission('settings:write')
+  async listOptions(
+    @Body()
+    body: {
+      providerId: string;
+      field: string;
+      options?: Record<string, unknown>;
+      secrets?: Record<string, string>;
+      configId?: string;
+    },
+  ): Promise<{ options: ProviderOption[] }> {
+    const impl = this.registry.getProvider(body.providerId);
+    if (!impl) {
+      throw new BadRequestException(`服务商 ${body.providerId} 未注册`);
+    }
+    const spec = impl.descriptor.fields.find((f) => f.key === body.field);
+    if (!spec) {
+      throw new BadRequestException(`字段 ${body.field} 不存在`);
+    }
+    if (!spec.dynamicOptions) {
+      throw new BadRequestException('该字段不支持实时拉取，请直接填写');
+    }
+
+    let options: Record<string, unknown> = { ...(body.options ?? {}) };
+    let secrets: Record<string, string> = { ...(body.secrets ?? {}) };
+
+    if (body.configId) {
+      const cfg = this.registry.getConfig(body.configId);
+      if (cfg) {
+        options = { ...cfg.options, ...options };
+        // 表单里填了新 Key 就用新的；留空则回落到已保存的
+        secrets = { ...this.decryptIfAny(cfg), ...secrets };
+      }
+    }
+    secrets = Object.fromEntries(
+      Object.entries(secrets).filter(([, v]) => String(v ?? '').trim() !== ''),
+    );
+
+    try {
+      return {
+        options: await impl.listOptions(body.field, { options, secrets }),
+      };
+    } catch (e) {
+      if (e instanceof ProviderError) throw new BadRequestException(e.message);
+      throw e;
+    }
   }
 
   /** 连通性测试：立即用这份配置打一次上游 */
@@ -119,16 +200,29 @@ export class ProvidersController {
         ...config,
         options: { ...config.options, ...secrets },
       };
-      return await impl.healthCheck(operation, {
+      const result = await impl.healthCheck(operation, {
         requestId: `hc-${Date.now()}`,
         userId: 'system',
         config: merged,
       });
+      // 失败时至少给一个「去哪处理」的入口，别让用户只看到一段报错
+      const withAction =
+        !result.ok &&
+        impl.descriptor.applyUrl &&
+        !(result.actions && result.actions.length)
+          ? {
+              ...result,
+              actions: [
+                { label: '去申请 / 开通', url: impl.descriptor.applyUrl },
+              ],
+            }
+          : result;
+      await this.registry.recordHealth(id, withAction.ok, withAction.detail);
+      return withAction;
     } catch (e) {
-      return {
-        ok: false,
-        detail: e instanceof Error ? e.message : String(e),
-      };
+      const detail = e instanceof Error ? e.message : String(e);
+      await this.registry.recordHealth(id, false, detail);
+      return { ok: false, detail };
     }
   }
 
@@ -278,6 +372,11 @@ export class ProvidersController {
   /** 领域对象 → 对外视图（去掉密文，加掩码） */
   private toView(config: ProviderConfig): ProviderConfigView {
     const { encryptedSecrets: _omit, ...rest } = config;
+    // 老配置缺新字段时用 Provider 的推断值补上，避免下拉空白或被默认值误导
+    const inferred = this.registry
+      .getProvider(config.providerId)
+      ?.inferOptions?.(config.options);
+    const options = { ...(inferred ?? {}), ...config.options };
     const secretMask: Record<string, string> = {};
     let secretKeys: string[] = [];
     try {
@@ -289,6 +388,6 @@ export class ProvidersController {
     } catch {
       // 密文解不开时不返回掩码，但也不能因此让整个列表 500
     }
-    return { ...rest, secretMask, secretKeys };
+    return { ...rest, options, secretMask, secretKeys };
   }
 }

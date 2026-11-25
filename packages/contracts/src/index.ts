@@ -41,6 +41,7 @@ import type {
   InvokeContext,
   ProviderConfig,
   ProviderDescriptor,
+  ProviderOption,
 } from './schema';
 
 /**
@@ -66,11 +67,48 @@ export abstract class BaseProvider {
     ctx: InvokeContext & { config: ProviderConfig },
   ): Promise<unknown>;
 
+  /**
+   * 实时拉取某个字段的候选值。
+   *
+   * 用于「能查就别让人手填」的场景：阿里云数字人形象 / 发音人、COS 桶列表等。
+   * 默认不支持 —— 不支持时前端只展示「填写」入口，不报错。
+   *
+   * 注意：这个方法会在**配置保存前**被调用（用户填了 Key 就想看列表），
+   * 因此入参直接带表单里的 options + secrets，不必先落库。
+   */
+  async listOptions(
+    _field: string,
+    _input: {
+      options: Record<string, unknown>;
+      secrets: Record<string, string>;
+    },
+  ): Promise<ProviderOption[]> {
+    throw new ProviderError(
+      'NOT_FOUND',
+      '该服务商没有可实时拉取的候选值，请直接填写',
+    );
+  }
+
+  /**
+   * 老配置补全。
+   *
+   * 新增字段（如「服务商」）在旧配置里没有值，直接套默认值可能张冠李戴
+   * （比如旧配置其实连的是阿里云，默认值却改成了火山）。
+   * 实现方可按已保存的参数推断，返回的键只用于展示/编辑，不落库。
+   */
+  inferOptions?(_saved: Record<string, unknown>): Record<string, unknown>;
+
   /** 连通性与凭据健康检查。配置保存后由后端调用一次。 */
   async healthCheck(
     _operation: string,
     _ctx: InvokeContext & { config: ProviderConfig },
-  ): Promise<{ ok: boolean; detail?: string; balance?: string }> {
+  ): Promise<{
+    ok: boolean;
+    detail?: string;
+    balance?: string;
+    /** 失败时可直接点进去处理（开通服务、创建 Key、领取音色） */
+    actions?: Array<{ label: string; url: string }>;
+  }> {
     return { ok: true };
   }
 

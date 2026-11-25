@@ -343,6 +343,18 @@ test.describe('服务配置页', () => {
     await page.waitForTimeout(500);
     await fillByLabel(page, '配置名称', 'E2E-临时实例');
     await fillByLabel(page, 'API Key', 'sk-e2e-placeholder');
+    // 模型/接入点是必填：不选会被「保存前校验」拦下
+    await page
+      .locator('.cfg-form .el-form-item')
+      .filter({ has: page.locator('label:text-is("模型 / 接入点")') })
+      .first()
+      .locator('.el-select')
+      .click({ force: true });
+    await page.waitForTimeout(300);
+    await page
+      .locator('.el-select-dropdown:visible .el-select-dropdown__item')
+      .first()
+      .click();
     await page.getByRole('button', { name: '保存配置' }).click();
     await page.waitForTimeout(2500);
     expect(await countInstances()).toBe(before + 1);
@@ -367,8 +379,12 @@ test.describe('一站式生成页', () => {
   });
 
   test('管线卡片与步骤条渲染', async ({ page }) => {
-    await expect(page.locator('.pipe-card')).toHaveCount(4);
+    await expect(page.locator('.pipe-card')).toHaveCount(5);
     await expect(page.locator('.step').first()).toBeVisible();
+    // 数字人管线是独立能力链，卡片必须存在
+    await expect(
+      page.locator('.pipe-card', { hasText: '数字人口播成片' }),
+    ).toBeVisible();
   });
 
   test('切换管线会更新步骤', async ({ page }) => {

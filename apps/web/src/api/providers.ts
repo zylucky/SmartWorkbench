@@ -6,6 +6,7 @@ import type {
   HealthBoard,
   ProviderConfigView,
   ProviderDescriptor,
+  ProviderOption,
 } from '@shuzi/contracts';
 
 /** Provider 目录（含配置表单 schema） */
@@ -34,13 +35,37 @@ export async function saveConfig(
   return put<ProviderConfigView>(`/providers/configs/${id}`, body);
 }
 
-/** 连通性测试 */
-export async function healthCheck(
-  id: string,
-): Promise<{ ok: boolean; detail?: string; balance?: string }> {
-  return post<{ ok: boolean; detail?: string; balance?: string }>(
-    `/providers/configs/${id}/health-check`,
+/**
+ * 实时拉取某字段的候选值（数字人形象、发音人等）。
+ *
+ * 保存前也能用：直接带表单里的 options / secrets，不必先落库；
+ * secrets 留空时后端回落到已保存配置的密钥。
+ */
+export async function fetchProviderOptions(body: {
+  providerId: string;
+  field: string;
+  options?: Record<string, unknown>;
+  secrets?: Record<string, string>;
+  configId?: string;
+}): Promise<ProviderOption[]> {
+  const res = await post<{ options: ProviderOption[] }>(
+    '/providers/options',
+    body,
   );
+  return res.options;
+}
+
+/** 连通性测试 */
+export interface HealthResult {
+  ok: boolean;
+  detail?: string;
+  balance?: string;
+  /** 失败时可直接点进去处理（开通服务、创建 Key、领取音色） */
+  actions?: Array<{ label: string; url: string }>;
+}
+
+export async function healthCheck(id: string): Promise<HealthResult> {
+  return post<HealthResult>(`/providers/configs/${id}/health-check`);
 }
 
 /** 删除配置 */

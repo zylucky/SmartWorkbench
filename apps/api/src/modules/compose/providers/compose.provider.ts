@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { Injectable } from '@nestjs/common';
 import {
   BaseProvider,
@@ -142,11 +144,7 @@ export class ComposeProvider extends BaseProvider {
         return this.burnSubtitle(data, svc.ffmpeg);
 
       case 'upload':
-        return {
-          ok: true,
-          detail: '本地存储无需上传，产物已保存在本地路径',
-          url: String(data.path ?? ''),
-        };
+        return this.uploadLocal(data);
 
       default:
         throw new ProviderError(
@@ -156,6 +154,62 @@ export class ComposeProvider extends BaseProvider {
           'video.compose',
         );
     }
+  }
+
+  /**
+   * 本地上传兜底。
+   *
+   * 没启用对象存储时，`storage.upload` 落到这里：
+   *   - 传路径 → 原样返回（产物本来就在磁盘上）
+   *   - 传 base64 → 落盘到 storage/uploads 并返回本地绝对路径
+   *
+   * 返回的 url 是**本地路径**，需要公网 URL 的上游（如数字人）会据此报错，
+   * 提示用户去启用对象存储 —— 这是刻意的：默认不把文件传到外部。
+   */
+  private async uploadLocal(
+    data: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const existing = String(data.path ?? '').trim();
+    if (existing) {
+      return {
+        ok: true,
+        detail: '本地存储无需上传，产物已保存在本地路径',
+        url: existing,
+        localPath: existing,
+        kind: 'local',
+      };
+    }
+
+    const base64 = String(data.base64 ?? '').trim();
+    if (!base64) {
+      throw new ProviderError(
+        'INVALID_ARGUMENT',
+        '本地上传需要 base64 内容或文件路径',
+        this.descriptor.id,
+        'storage.upload',
+      );
+    }
+
+    const buffer = Buffer.from(
+      base64.replace(/^data:[^;]+;base64,/, ''),
+      'base64',
+    );
+    const rawName = String(data.filename ?? 'file').replace(/[^\w.-]/g, '_');
+    const name = `${Date.now()}-${rawName}`;
+    // dist 与 src 目录深度一致，都是上跳 6 级到仓库根
+    const dir = resolve(__dirname, '../../../../../..', 'storage', 'uploads');
+    await mkdir(dir, { recursive: true });
+    const filePath = resolve(dir, name);
+    await writeFile(filePath, buffer);
+
+    return {
+      ok: true,
+      detail: '已保存到本地（未启用对象存储）',
+      url: filePath,
+      localPath: filePath,
+      size: buffer.length,
+      kind: 'local',
+    };
   }
 
   /** 片段 + 配音 + 字幕 → 成片 */

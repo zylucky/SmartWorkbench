@@ -21,6 +21,9 @@ export interface StepResult {
   output: unknown;
   /** 分段执行时的每段输出 */
   segments?: unknown[];
+  /** 本步结局：可选步骤失败时为 failed（管线整体可能是 partial） */
+  status: 'success' | 'failed';
+  error?: string;
   durationMs: number;
   /** 本步消耗的预估费用 */
   estimatedCost?: { amount: number; unit: string };
@@ -119,6 +122,7 @@ export class OrchestratorService {
           operation,
           output,
           segments,
+          status: 'success',
           durationMs: Date.now() - stepStart,
         });
       } catch (e) {
@@ -134,6 +138,8 @@ export class OrchestratorService {
             capability: step.capability,
             operation: step.operation,
             output: null,
+            status: 'failed',
+            error: describeError(e),
             durationMs: Date.now() - stepStart,
           });
           continue;

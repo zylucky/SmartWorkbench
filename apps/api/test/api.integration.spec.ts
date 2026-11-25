@@ -82,6 +82,12 @@ describe('健康检查', () => {
     expect(ids).toContain('llm-openai-compat');
     expect(ids).toContain('cloud-tts');
     expect(ids).toContain('cloud-video');
+    // 数字人三家 + 对象存储两家都应在册（没配密钥也不影响注册）
+    expect(ids).toContain('volc-avatar');
+    expect(ids).toContain('tencent-avatar');
+    expect(ids).toContain('aliyun-avatar');
+    expect(ids).toContain('object-storage');
+    expect(ids).toContain('tencent-cos');
   });
 });
 
@@ -310,15 +316,22 @@ describe('服务配置 API', () => {
 });
 
 describe('管线与成本预估', () => {
-  it('GET /api/v1/generation/pipelines 返回 4 条管线', async () => {
+  it('GET /api/v1/generation/pipelines 返回全部管线', async () => {
     const res = await request(app.getHttpServer()).get(
       '/api/v1/generation/pipelines',
     );
     expect(res.status).toBe(200);
-    expect(res.body).toHaveLength(4);
     const ids = (res.body as Array<{ id: string }>).map((p) => p.id);
-    expect(ids).toContain('one_stop_speech');
-    expect(ids).toContain('mixcut_batch');
+    expect(res.body).toHaveLength(ids.length);
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'one_stop_speech',
+        'replicate_viral',
+        'mixcut_batch',
+        'article_to_video',
+        'digital_human_speech',
+      ]),
+    );
   });
 
   it('每条管线的步骤都有 label 与 capability', async () => {
@@ -392,5 +405,179 @@ describe('队列模块', () => {
       '/api/v1/jobs/queue/stats',
     );
     expect(res.status).toBeLessThan(600);
+  });
+});
+
+describe('配置引导与候选值拉取', () => {
+  it('catalog 带开通入口与动态候选标记', async () => {
+    const res = await request(app.getHttpServer()).get(
+      '/api/v1/providers/catalog',
+    );
+    const list = res.body as Array<{
+      id: string;
+      applyUrl?: string;
+      setupSteps?: string[];
+      fields: Array<{ key: string; dynamicOptions?: boolean }>;
+    }>;
+    const tts = list.find((p) => p.id === 'cloud-tts');
+    expect(tts?.applyUrl).toBeTruthy();
+    expect(tts?.setupSteps?.length).toBeGreaterThan(0);
+
+    const aliyun = list.find((p) => p.id === 'aliyun-avatar');
+    const avatarId = aliyun?.fields.find((f) => f.key === 'avatarId');
+    expect(avatarId?.dynamicOptions).toBe(true);
+  });
+
+  it('POST /providers/options 对不支持的字段返回 400', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/providers/options')
+      .send({ providerId: 'object-storage', field: 'bucket' });
+    expect(res.status).toBe(400);
+    expect(String(res.body.message)).toContain('不支持');
+  });
+
+  it('POST /providers/options 缺 Key 时提示先填凭证', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/providers/options')
+      .send({ providerId: 'tencent-cos', field: 'bucket' });
+    expect(res.status).toBe(400);
+    expect(String(res.body.message)).toContain('SecretId');
+  });
+});
+
+describe('语音合成多服务商', () => {
+  it('cloud-tts 带服务商选择，选项带入口与联动默认值', async () => {
+    const res = await request(app.getHttpServer()).get(
+      '/api/v1/providers/catalog',
+    );
+    const tts = (
+      res.body as Array<{
+        id: string;
+        fields: Array<{
+          key: string;
+          options?: Array<{
+            value: string;
+            link?: string;
+            defaults?: unknown;
+          }>;
+        }>;
+      }>
+    ).find((p) => p.id === 'cloud-tts');
+    const vendor = tts?.fields.find((f) => f.key === 'vendor');
+    expect(vendor?.options?.length).toBe(4);
+    for (const o of vendor?.options ?? []) {
+      expect(o.link?.startsWith('https://')).toBe(true);
+      // 切服务商要能把音色一起换掉，否则会拿 A 家音色调 B 家接口
+      expect(o.defaults).toBeTruthy();
+    }
+  });
+});
+
+describe('密钥部分更新不丢另一项', () => {
+  it('只填 AK 时保留原 SK', async () => {
+    const id = 'test-cfg-partial-secret';
+    await request(app.getHttpServer())
+      .put(`/api/v1/providers/configs/${id}`)
+      .send({
+        providerId: 'volc-avatar',
+        name: 'E2E-部分密钥',
+        options: { mode: 'omnihuman' },
+        secrets: { accessKey: 'AKLT-AAA', secretKey: 'SK-BBB' },
+        enabledCapabilities: ['avatar.render'],
+        priority: 90,
+        enabled: false,
+      })
+      .expect(200);
+
+    // 只换 AK，SK 留空
+    const again = await request(app.getHttpServer())
+      .put(`/api/v1/providers/configs/${id}`)
+      .send({
+        providerId: 'volc-avatar',
+        name: 'E2E-部分密钥',
+        options: { mode: 'omnihuman' },
+        secrets: { accessKey: 'AKLT-CCC' },
+      })
+      .expect(200);
+    expect(again.body.secretKeys).toContain('accessKey');
+    // SK 必须还在（旧行为会把它弄丢）
+    expect(again.body.secretKeys).toContain('secretKey');
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/providers/configs/${id}`)
+      .expect(200);
+  });
+});
+
+describe('密钥只存密文', () => {
+  it('把 options 里的历史明文令牌迁移到加密字段并清理', async () => {
+    const id = 'test-cfg-legacy-secret';
+
+    await request(app.getHttpServer())
+      .put(`/api/v1/providers/configs/${id}`)
+      .send({
+        providerId: 'publish-multi',
+        name: 'E2E-明文迁移',
+        options: {
+          platform: 'douyin',
+          accessToken: 'legacy-plain-token',
+          openId: 'legacy-open-id',
+        },
+        secrets: {},
+        enabledCapabilities: ['publish.video'],
+        priority: 90,
+        enabled: false,
+      })
+      .expect(200);
+
+    const list = await request(app.getHttpServer()).get(
+      '/api/v1/providers/configs',
+    );
+    const cfg = (
+      list.body as Array<{
+        id: string;
+        options: Record<string, unknown>;
+        secretKeys?: string[];
+      }>
+    ).find((c) => c.id === id);
+
+    expect(cfg?.options.accessToken).toBeUndefined();
+    expect(cfg?.options.openId).toBeUndefined();
+    expect(cfg?.secretKeys).toContain('accessToken');
+    expect(cfg?.secretKeys).toContain('openId');
+
+    // 再保存一次（不改密钥）也不能把令牌弄丢
+    const again = await request(app.getHttpServer())
+      .put(`/api/v1/providers/configs/${id}`)
+      .send({
+        providerId: 'publish-multi',
+        name: 'E2E-明文迁移',
+        options: { platform: 'douyin' },
+        secrets: {},
+      })
+      .expect(200);
+    expect(again.body.secretKeys).toContain('accessToken');
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/providers/configs/${id}`)
+      .expect(200);
+  });
+});
+
+describe('生成页音色选项', () => {
+  it('GET /api/v1/generation/voices 返回结构与音色数组', async () => {
+    const res = await request(app.getHttpServer()).get(
+      '/api/v1/generation/voices',
+    );
+    expect(res.status).toBe(200);
+    expect(typeof res.body.available).toBe('boolean');
+    expect(Array.isArray(res.body.voices)).toBe(true);
+    for (const v of res.body.voices as Array<{
+      label: string;
+      value: string;
+    }>) {
+      expect(v.label).toBeTruthy();
+      expect(v.value).toBeTruthy();
+    }
   });
 });

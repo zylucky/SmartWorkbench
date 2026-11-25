@@ -72,6 +72,10 @@ export class TikHubProvider extends BaseProvider {
         placeholder: '在 user.tikhub.io 控制台创建 API Token',
         helpText:
           'Bearer 认证。按次计费约 $0.001–0.01/次（失败调用不扣费），最低充值 $5。',
+        link: {
+          label: '去申请 Token',
+          url: 'https://user.tikhub.io/',
+        },
       },
       {
         key: 'baseUrl',

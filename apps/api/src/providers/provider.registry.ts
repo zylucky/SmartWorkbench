@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
+  CAPABILITY_META,
   type BaseProvider,
   type Capability,
   type CapabilityRoute,
@@ -113,9 +114,21 @@ export class ProviderRegistry {
       const route = this.routes.get(capability);
       if (!route || route.chain.includes(config.id)) continue;
 
+      // 按优先级归位：默认追加到末尾（备用位），
+      // 但如果新配置的 priority 比当前队首更小（更优先），插到最前面。
+      // 典型场景：启用对象存储后应立刻接管 storage.upload，而不是排在本地兜底之后。
+      const headId = route.chain[0];
+      const headPriority = headId
+        ? (this.getConfig(headId)?.priority ?? Number.MAX_SAFE_INTEGER)
+        : Number.MAX_SAFE_INTEGER;
+      const chain =
+        config.priority < headPriority
+          ? [config.id, ...route.chain]
+          : [...route.chain, config.id];
+
       const next: CapabilityRoute = {
         ...route,
-        chain: [...route.chain, config.id],
+        chain,
       };
       this.routes.set(capability, next);
       try {
@@ -128,7 +141,9 @@ export class ProviderRegistry {
         );
       }
       this.logger.log(
-        `新配置 ${config.id} 已追加到能力 ${capability} 的路由链末尾（备用位）`,
+        `新配置 ${config.id} 已加入能力 ${capability} 的路由链（${
+          chain[0] === config.id ? '按优先级置顶' : '末尾备用位'
+        }）`,
       );
     }
   }
@@ -206,6 +221,51 @@ export class ProviderRegistry {
         );
       }
     }
+  }
+
+  /** 配置是否真的可用：启用 + 必填密钥齐全（能解密） */
+  private isConfigReady(config: ProviderConfig): boolean {
+    const descriptor = this.getDescriptor(config.providerId);
+    if (!descriptor) return false;
+    const required = descriptor.fields.filter((f) => f.secret && f.required);
+    if (required.length === 0) return true;
+    let secrets: Record<string, string> = {};
+    try {
+      secrets = this.secrets.decrypt(config.encryptedSecrets);
+    } catch {
+      return false;
+    }
+    return required.every((f) => Boolean(secrets[f.key]));
+  }
+
+  /**
+   * 每项能力的当前可用性。
+   *
+   * 「有配置记录」不等于「能用」—— 配置可能没填 Key、被禁用或密钥解不开。
+   * 生成页在点「开始生成」前用这个做前置检查，避免跑一半才报 CONFIG_MISSING。
+   */
+  capabilityStatus(): Array<{
+    capability: Capability;
+    available: boolean;
+    providers: string[];
+  }> {
+    const all = new Set<Capability>();
+    for (const provider of this.providers.values()) {
+      for (const cap of provider.descriptor.capabilities) all.add(cap);
+    }
+    return [...all].map((capability) => {
+      const ready = this.listConfigs().filter(
+        (c) =>
+          c.enabled &&
+          c.enabledCapabilities.includes(capability) &&
+          this.isConfigReady(c),
+      );
+      return {
+        capability,
+        available: ready.length > 0,
+        providers: ready.map((c) => c.name),
+      };
+    });
   }
 
   listConfigs(providerId?: string): ProviderConfig[] {
@@ -298,7 +358,7 @@ export class ProviderRegistry {
     if (chain.length === 0) {
       throw new ProviderError(
         'CONFIG_MISSING',
-        `能力 ${capability} 尚未配置任何服务商，请在「服务配置」中配置`,
+        `「${CAPABILITY_META[capability]?.label ?? capability}」能力尚未配置服务商，请到「服务配置」里配置后再试`,
         undefined,
         capability,
       );
@@ -441,6 +501,30 @@ export class ProviderRegistry {
         e,
       );
     }
+  }
+
+  /**
+   * 手工健康检查结果落库（服务配置页「连通性测试」调用）。
+   *
+   * 不落库的话，页面上的「配置完成度」和运行看板都看不到这次失败，
+   * 会出现「明明测过不通，完成度还是绿点」的错觉。
+   */
+  async recordHealth(
+    configId: string,
+    ok: boolean,
+    detail?: string,
+  ): Promise<void> {
+    const config = this.getConfig(configId);
+    if (!config) return;
+    const health: ProviderHealth = {
+      ok,
+      checkedAt: new Date().toISOString(),
+      detail,
+      consecutiveFailures: ok
+        ? 0
+        : (config.health?.consecutiveFailures ?? 0) + 1,
+    };
+    await this.upsertConfig({ ...config, health });
   }
 
   private async markHealthy(configId: string): Promise<void> {

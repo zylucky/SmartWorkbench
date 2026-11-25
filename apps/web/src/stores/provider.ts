@@ -6,6 +6,7 @@ import {
   fetchConfigs,
   fetchRoutes,
   healthCheck,
+  type HealthResult,
   saveConfig,
   saveRoute,
 } from '@/api/providers';
@@ -78,9 +79,7 @@ export const useProviderStore = defineStore('provider', () => {
     configs.value = configs.value.filter((c) => c.id !== id);
   }
 
-  async function test(
-    id: string,
-  ): Promise<{ ok: boolean; detail?: string; balance?: string }> {
+  async function test(id: string): Promise<HealthResult> {
     return healthCheck(id);
   }
 

@@ -108,6 +108,16 @@ function findVideoUrl(payload: unknown, depth = 0): string {
   return '';
 }
 
+/** 各厂商的 Key / 开通入口（配置页「去开通」按钮用） */
+const VENDOR_LINKS: Record<string, string> = {
+  volcengine: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apikey',
+  dashscope: 'https://bailian.console.aliyun.com/cn-beijing#/api-key',
+  zhipu: 'https://bigmodel.cn/usercenter/apikeys',
+  replicate: 'https://replicate.com/account/api-tokens',
+  minimax:
+    'https://platform.minimaxi.com/user-center/basic-information/interface-key',
+};
+
 const VENDORS: Record<string, VideoVendor> = {
   volcengine: {
     id: 'volcengine',
@@ -325,6 +335,7 @@ export class CloudVideoProvider extends BaseProvider {
         options: Object.values(VENDORS).map((v) => ({
           label: v.label,
           value: v.id,
+          link: VENDOR_LINKS[v.id],
         })),
         helpText: '选厂商后 API 域名自动带出，仍可手动改成私有部署地址',
       },
@@ -335,7 +346,7 @@ export class CloudVideoProvider extends BaseProvider {
         required: true,
         secret: true,
         placeholder: 'sk-xxxxxxxx',
-        helpText: '按所选厂商填写；火山引擎填 ARK API Key',
+        helpText: '填所选厂商的 API Key（上方切换厂商后点「去开通」直达）',
       },
       {
         key: 'baseUrl',
@@ -348,12 +359,50 @@ export class CloudVideoProvider extends BaseProvider {
       {
         key: 'model',
         label: '模型 / 接入点',
-        type: 'text',
+        type: 'select',
         required: true,
         defaultValue: '',
+        // 只列当前服务商的模型，避免把火山的模型选到阿里云上
+        options: [
+          {
+            label: 'doubao-seedance-1-0-pro-250528',
+            value: 'doubao-seedance-1-0-pro-250528',
+            when: { field: 'vendor', values: ['volcengine'] },
+          },
+          {
+            label: 'doubao-seedance-1-0-lite',
+            value: 'doubao-seedance-1-0-lite',
+            when: { field: 'vendor', values: ['volcengine'] },
+          },
+          {
+            label: 'wan2.5-t2v',
+            value: 'wan2.5-t2v',
+            when: { field: 'vendor', values: ['dashscope'] },
+          },
+          {
+            label: 'wanx2.1-t2v-turbo',
+            value: 'wanx2.1-t2v-turbo',
+            when: { field: 'vendor', values: ['dashscope'] },
+          },
+          {
+            label: 'cogvideox-2',
+            value: 'cogvideox-2',
+            when: { field: 'vendor', values: ['zhipu'] },
+          },
+          {
+            label: 'minimax/video-01',
+            value: 'minimax/video-01',
+            when: { field: 'vendor', values: ['replicate'] },
+          },
+          {
+            label: 'video-01',
+            value: 'video-01',
+            when: { field: 'vendor', values: ['minimax'] },
+          },
+        ],
+        allowCustom: true,
         helpText:
-          '火山引擎填接入点 ID（如 doubao-seedance-1-0-pro-250528）；' +
-          '阿里云填 wan2.5-t2v；智谱填 cogvideox-2',
+          '只列当前服务商的模型；火山自建接入点、私有部署模型可直接输入 ID',
       },
       {
         key: 'resolution',
@@ -377,6 +426,12 @@ export class CloudVideoProvider extends BaseProvider {
       },
     ],
     docsUrl: 'https://www.volcengine.com/docs/82379/1520757',
+    applyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apikey',
+    setupSteps: [
+      '按上图选好服务商，点「去开通」进入对应控制台并开通视频生成',
+      '创建 API Key（火山引擎还要创建推理接入点）',
+      '把 Key 与模型 / 接入点 ID 填到下面',
+    ],
     notes:
       '文生视频按秒计费，是成本最高的一环。火山引擎需先在控制台创建接入点并填接入点 ID。',
     requiresPaidKey: true,

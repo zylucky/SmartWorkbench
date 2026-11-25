@@ -141,7 +141,8 @@ describe('ProviderRegistry 路由降级', () => {
     const { registry } = makeRegistry();
     await expect(
       registry.invoke('llm.chat', 'gen', {}, ctx),
-    ).rejects.toThrowError(/尚未配置任何服务商/);
+      // 文案里带能力中文名，方便用户直接看懂缺什么
+    ).rejects.toThrowError(/「通用生成」能力尚未配置服务商/);
   });
 
   it('命中路由链的第一个可用配置', async () => {

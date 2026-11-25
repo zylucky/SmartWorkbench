@@ -75,6 +75,7 @@ export class MultiPublishProvider extends BaseProvider {
         label: '发布平台',
         type: 'select',
         required: true,
+        defaultValue: PUBLISH_PLATFORMS[0],
         options: PUBLISH_PLATFORMS.map((p) => ({
           label: PUBLISH_PLATFORM_META[p].label,
           value: p,
@@ -84,7 +85,7 @@ export class MultiPublishProvider extends BaseProvider {
       {
         key: 'accessToken',
         label: 'Access Token',
-        type: 'text',
+        type: 'password',
         required: true,
         secret: true,
         helpText: '平台开放接口的访问令牌（auto 模式必填；export 模式可留空）',
@@ -92,7 +93,7 @@ export class MultiPublishProvider extends BaseProvider {
       {
         key: 'openId',
         label: 'Open ID',
-        type: 'text',
+        type: 'password',
         required: false,
         secret: true,
         helpText: '抖音必填（开放平台授权后获得）',
@@ -100,7 +101,7 @@ export class MultiPublishProvider extends BaseProvider {
       {
         key: 'clientKey',
         label: 'Client Key',
-        type: 'text',
+        type: 'password',
         required: false,
         secret: true,
         helpText: '抖音必填（应用的 client_key）',

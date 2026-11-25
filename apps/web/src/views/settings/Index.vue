@@ -12,7 +12,11 @@ import type {
   ProviderConfigView,
   ProviderDescriptor,
 } from '@shuzi/contracts';
-import { fetchCostReport, fetchHealthBoard } from '@/api/providers';
+import {
+  fetchCostReport,
+  fetchHealthBoard,
+  fetchProviderOptions,
+} from '@/api/providers';
 import SchemaField, {
   type SchemaFieldDef,
 } from '@/components/settings/SchemaField.vue';
@@ -43,8 +47,16 @@ const form = reactive<{
   enabled: true,
 });
 
+/** 云端拉取的候选项（按字段 key 存，切换服务商时清空） */
+const remoteOptions = reactive<Record<string, SchemaFieldDef['options']>>({});
+const loadingOptions = reactive<Record<string, boolean>>({});
+
 const testing = ref(false);
-const testResult = ref<{ ok: boolean; detail?: string } | null>(null);
+const testResult = ref<{
+  ok: boolean;
+  detail?: string;
+  actions?: Array<{ label: string; url: string }>;
+} | null>(null);
 
 /**
  * 当前正在编辑的配置实例 id。
@@ -72,6 +84,8 @@ interface LlmPreset {
   baseUrl: string;
   models: string[];
   hint: string;
+  /** 该厂商申请 Key 的入口 */
+  applyUrl?: string;
 }
 
 /**
@@ -88,6 +102,7 @@ const LLM_PRESETS: LlmPreset[] = [
     baseUrl: 'https://api.deepseek.com/v1',
     models: ['deepseek-flash', 'deepseek-v4-pro'],
     hint: '官方现行模型：flash 日常够用，pro 适合复杂推理',
+    applyUrl: 'https://platform.deepseek.com/api_keys',
   },
   {
     key: 'zhipu',
@@ -95,6 +110,7 @@ const LLM_PRESETS: LlmPreset[] = [
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     models: ['glm-4-flash', 'glm-4-air', 'glm-4-plus'],
     hint: 'glm-4-flash 有免费额度，适合先跑通',
+    applyUrl: 'https://bigmodel.cn/usercenter/apikeys',
   },
   {
     key: 'qwen',
@@ -102,6 +118,7 @@ const LLM_PRESETS: LlmPreset[] = [
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     models: ['qwen-plus', 'qwen-turbo', 'qwen-max'],
     hint: '阿里云百炼控制台申请 Key',
+    applyUrl: 'https://bailian.console.aliyun.com/cn-beijing#/api-key',
   },
   {
     key: 'doubao',
@@ -109,6 +126,7 @@ const LLM_PRESETS: LlmPreset[] = [
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
     models: ['doubao-pro-32k', 'doubao-lite-32k'],
     hint: '火山方舟控制台开通推理接入点',
+    applyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apikey',
   },
   {
     key: 'kimi',
@@ -116,6 +134,7 @@ const LLM_PRESETS: LlmPreset[] = [
     baseUrl: 'https://api.moonshot.cn/v1',
     models: ['moonshot-v1-8k', 'moonshot-v1-32k'],
     hint: '月之暗面开放平台申请 Key',
+    applyUrl: 'https://platform.moonshot.cn/console/api-keys',
   },
   {
     key: 'ollama',
@@ -123,6 +142,7 @@ const LLM_PRESETS: LlmPreset[] = [
     baseUrl: 'http://localhost:11434/v1',
     models: ['qwen2.5', 'deepseek-r1', 'llama3.1'],
     hint: '本地部署，API Key 随意填',
+    applyUrl: 'https://ollama.com/download',
   },
   {
     key: 'custom',
@@ -146,8 +166,40 @@ const activePreset = computed(
 const modelOptions = computed<string[]>(() => activePreset.value?.models ?? []);
 
 /** 字段分区：密钥与模型是「填了就能用」的核心，其余进高级 */
+/**
+ * 哪些字段放「基础区」。
+ *
+ * 密码类必填自不必说；model / mode / imageUrl / resourceId 属于
+ * 「不说就没法用」的关键选择，藏在高级里会导致配完跑不起来。
+ * 其它服务商没有这些 key，不受影响。
+ */
+const BASIC_KEYS = new Set([
+  'model',
+  'mode',
+  'imageUrl',
+  'resourceId',
+  // 对象存储：地址/地域/桶不填就没法上传，不能藏进高级
+  'endpoint',
+  'region',
+  'bucket',
+  // 数字人：形象与输出地址是「不填就跑不起来」的关键项（火山/腾讯/阿里各异，
+  // 各服务商只命中自己有的 key）
+  'virtualmanKey',
+  'avatarId',
+  'outputOssUrl',
+  // COS：权限策略影响能否公网读取，放在基础区更好理解
+  'acl',
+  // 多服务商字段：选哪家决定后面填什么，藏在高级里等于让人瞎填
+  'vendor',
+  // 语音合成：AppKey 与默认音色是「不填跑不出声音」的核心
+  'appId',
+  'defaultVoice',
+  // 腾讯数字人：驱动方式决定是否需要音频
+  'driverMode',
+]);
+
 function isBasicField(f: SchemaFieldDef): boolean {
-  return f.type === 'password' || f.key === 'model';
+  return f.type === 'password' || BASIC_KEYS.has(f.key);
 }
 
 const basicFields = computed<SchemaFieldDef[]>(() =>
@@ -166,6 +218,25 @@ function fieldModel(f: SchemaFieldDef): string | number | boolean | undefined {
 function setFieldModel(f: SchemaFieldDef, v: string | number | boolean): void {
   if (f.type === 'password') form.secrets[f.key] = String(v);
   else form.options[f.key] = v;
+}
+
+/**
+ * 选项自带的默认值联动。
+ *
+ * 典型场景：语音合成切到火山引擎时，把「默认音色」一起换成火山的音色、
+ * 清掉上一家的 API 域名 —— 否则会拿阿里云的音色去调火山接口。
+ */
+function applyOptionDefaults(
+  f: SchemaFieldDef,
+  value: string | number | boolean,
+): void {
+  const hit = f.options?.find((o) => o.value === String(value));
+  const defaults = (hit as { defaults?: Record<string, unknown> } | undefined)
+    ?.defaults;
+  if (!defaults) return;
+  for (const [key, v] of Object.entries(defaults)) {
+    form.options[key] = v as string | number | boolean;
+  }
 }
 
 function applyPreset(): void {
@@ -190,10 +261,28 @@ function inferPreset(): void {
  * 「哪些能力已经能用了」一目了然。
  * 数据来自已启用配置的 enabledCapabilities —— 和运行时路由选择同源。
  */
+/**
+ * 某能力该跳到哪个服务商。
+ *
+ * 数字人、对象存储都有多家实现，硬编码一家会让「已配腾讯」的用户
+ * 点进去看到火山。优先跳到当前已配置该能力的实例所属服务商。
+ */
+function providerForCapability(cap: Capability, fallback: string): string {
+  const configured = store.configs.find(
+    (c) => c.enabled && c.enabledCapabilities.includes(cap),
+  );
+  if (configured) return configured.providerId;
+  return (
+    store.catalog.find((c) => c.capabilities.includes(cap))?.id ?? fallback
+  );
+}
+
 const readiness = computed(() => {
   const caps = new Set<string>();
   for (const c of store.configs) {
     if (!c.enabled) continue;
+    // 健康检查明确失败（如密钥无效、服务未开通）不算可用，避免绿点误导
+    if (c.health && c.health.ok === false) continue;
     for (const cap of c.enabledCapabilities) caps.add(cap);
   }
   return [
@@ -216,6 +305,16 @@ const readiness = computed(() => {
       label: '视频生成',
       ok: caps.has('video.generate'),
       providerId: 'cloud-video',
+    },
+    {
+      label: '数字人',
+      ok: caps.has('avatar.render'),
+      providerId: providerForCapability('avatar.render', 'volc-avatar'),
+    },
+    {
+      label: '对象存储',
+      ok: caps.has('storage.upload'),
+      providerId: providerForCapability('storage.upload', 'object-storage'),
     },
     {
       label: '本地成片',
@@ -243,6 +342,210 @@ const activeDescriptor = computed<ProviderDescriptor | undefined>(() =>
 const providerConfigs = computed(() =>
   store.configs.filter((c) => c.providerId === activeProviderId.value),
 );
+
+/* ────────────────────── 功能分组（同一功能多服务商） ────────────────────── */
+
+/**
+ * 同一个功能只占一个菜单，服务商在菜单内切换。
+ *
+ * 数字人、对象存储都是「一套接口契约 + 多家实现」：
+ * 把它们拆成三个菜单，用户看到的是三份重复的功能；
+ * 合并后左栏是「数字人」，进到表单里再选火山 / 腾讯 / 阿里。
+ *
+ * 切换服务商 = 换一份配置实例与字段（各家的 Key、形象、输出地址本来就不同）。
+ */
+interface ProviderGroup {
+  key: string;
+  /** 左栏菜单名 */
+  label: string;
+  /** 菜单副标题：可用服务商一览 */
+  vendor: string;
+  providerIds: string[];
+  /** 组内展示名：菜单里不必再重复「数字人」前缀 */
+  aliases: Record<string, string>;
+}
+
+const PROVIDER_GROUPS: ProviderGroup[] = [
+  {
+    key: 'avatar',
+    label: '数字人',
+    vendor: '火山引擎 / 腾讯云 / 阿里云',
+    providerIds: ['volc-avatar', 'tencent-avatar', 'aliyun-avatar'],
+    aliases: {
+      'volc-avatar': '火山引擎',
+      'tencent-avatar': '腾讯云数智人',
+      'aliyun-avatar': '阿里云 ICE',
+    },
+  },
+  {
+    key: 'storage',
+    label: '对象存储（可选）',
+    vendor: '火山 TOS / 阿里 OSS / 腾讯 COS',
+    providerIds: ['object-storage', 'tencent-cos'],
+    aliases: {
+      'object-storage': 'S3 兼容（火山/阿里/MinIO）',
+      'tencent-cos': '腾讯云 COS',
+    },
+  },
+];
+
+interface CatalogEntry {
+  key: string;
+  label: string;
+  vendor: string;
+  providerIds: string[];
+  requiresPaidKey: boolean;
+}
+
+/** 左栏目录：分组后的服务商只出现一次，位置跟随组内第一个服务商 */
+const catalogEntries = computed<CatalogEntry[]>(() => {
+  const ids = new Set(store.catalog.map((c) => c.id));
+  const seen = new Set<string>();
+  const out: CatalogEntry[] = [];
+  for (const d of store.catalog) {
+    const group = PROVIDER_GROUPS.find((g) => g.providerIds.includes(d.id));
+    if (!group) {
+      out.push({
+        key: d.id,
+        label: d.label,
+        vendor: d.vendor,
+        providerIds: [d.id],
+        requiresPaidKey: Boolean(d.requiresPaidKey),
+      });
+      continue;
+    }
+    if (seen.has(group.key)) continue;
+    seen.add(group.key);
+    const members = group.providerIds.filter((id) => ids.has(id));
+    out.push({
+      key: group.key,
+      label: group.label,
+      vendor: group.vendor,
+      providerIds: members,
+      requiresPaidKey: store.catalog.some(
+        (c) => members.includes(c.id) && c.requiresPaidKey,
+      ),
+    });
+  }
+  return out;
+});
+
+/** 当前选中的服务商属于哪个功能组（不属于任何组时为空） */
+const activeGroup = computed<ProviderGroup | undefined>(() =>
+  PROVIDER_GROUPS.find((g) => g.providerIds.includes(activeProviderId.value)),
+);
+
+/** 组内可选的服务商（按定义顺序） */
+const groupMembers = computed<ProviderDescriptor[]>(() => {
+  const group = activeGroup.value;
+  if (!group) return [];
+  return group.providerIds
+    .map((id) => store.catalog.find((c) => c.id === id))
+    .filter((d): d is ProviderDescriptor => Boolean(d));
+});
+
+function vendorLabel(providerId: string): string {
+  const group = PROVIDER_GROUPS.find((g) => g.providerIds.includes(providerId));
+  return (
+    group?.aliases[providerId] ??
+    store.catalog.find((c) => c.id === providerId)?.label ??
+    providerId
+  );
+}
+
+/** 该服务商是否已有配置实例（切换按钮上点个绿点） */
+function vendorConfigured(providerId: string): boolean {
+  return store.configs.some((c) => c.providerId === providerId);
+}
+
+/** 点目录项：单服务商直接选；功能组优先落到「已配置」的那家 */
+function selectEntry(entry: CatalogEntry): void {
+  const first = entry.providerIds[0];
+  if (!first) return;
+  const configured = entry.providerIds.find((id) => vendorConfigured(id));
+  selectProvider(configured ?? first);
+}
+
+/** 配置名称占位：跟着当前功能走，别再写死「红狐」 */
+const namePlaceholder = computed(() => {
+  const label = activeDescriptor.value?.label ?? '服务';
+  const base = label.replace(/（[^）]*）/g, '').trim();
+  return `如：${base}-生产 / ${base}-备用`;
+});
+
+function onFieldChange(f: SchemaFieldDef, v: string | number | boolean): void {
+  setFieldModel(f, v);
+  applyOptionDefaults(f, v);
+}
+
+/**
+ * 把云端拉到的候选项并进字段定义。
+ *
+ * 云端值排在前面（那是账号里真实可用的），schema 里的静态值留作兜底；
+ * 同值去重，避免一个音色出现两次。
+ */
+/** 顶部「去申请 / 开通」：优先跟随当前选中的服务商选项 */
+const applyLink = computed(() => {
+  const d = activeDescriptor.value;
+  if (!d) return '';
+  for (const f of d.fields) {
+    if (f.type !== 'select') continue;
+    const current = String(form.options[f.key] ?? '');
+    const hit = f.options?.find((o) => o.value === current) as
+      { link?: string } | undefined;
+    if (hit?.link) return hit.link;
+  }
+  return d.applyUrl ?? '';
+});
+
+function fieldWithOptions(f: SchemaFieldDef): SchemaFieldDef {
+  const remote = remoteOptions[f.key];
+  const seen = new Set((remote ?? []).map((o) => o.value));
+  const merged = [
+    ...(remote ?? []),
+    ...(f.options ?? []).filter((o) => !seen.has(o.value)),
+  ];
+
+  // 选项可声明依赖：只显示当前服务商对应的音色 / 模型，避免跨厂商选错
+  const visible = merged.filter((o) => {
+    if (!o.when) return true;
+    return o.when.values.includes(String(form.options[o.when.field] ?? ''));
+  });
+
+  // 依赖字段还没值时不要把所有选项都藏掉，退回完整列表更安全
+  const options = visible.length ? visible : merged;
+  if (!remote?.length && options.length === (f.options?.length ?? 0)) return f;
+  return { ...f, options };
+}
+
+/** 点「拉取云端列表」：用当前表单里的 Key 去问服务商 */
+async function pullOptions(f: SchemaFieldDef): Promise<void> {
+  const d = activeDescriptor.value;
+  if (!d) return;
+  loadingOptions[f.key] = true;
+  try {
+    const list = await fetchProviderOptions({
+      providerId: d.id,
+      field: f.key,
+      options: { ...form.options },
+      secrets: { ...form.secrets },
+      configId: activeConfigId.value || undefined,
+    });
+    remoteOptions[f.key] = list;
+    if (!list.length) {
+      ElMessage.warning('云端没有返回可选项，可以直接手动填写');
+      return;
+    }
+    // 当前没值时顺手选中第一项，少一次点击
+    const current = String(fieldModel(f) ?? '').trim();
+    if (!current) setFieldModel(f, list[0]?.value ?? '');
+    ElMessage.success(`已拉取 ${list.length} 个可选项`);
+  } catch (e) {
+    toastError(e);
+  } finally {
+    loadingOptions[f.key] = false;
+  }
+}
 
 /** 按分组归类的能力清单 */
 const capabilitiesByGroup = computed(() => {
@@ -272,8 +575,8 @@ function routeChainOf(capability: Capability): string[] {
 onMounted(async () => {
   try {
     await store.loadAll();
-    const first = store.catalog[0];
-    if (first) selectProvider(first.id);
+    const first = catalogEntries.value[0];
+    if (first) selectEntry(first);
   } catch (e) {
     toastError(e);
   }
@@ -281,6 +584,8 @@ onMounted(async () => {
 
 function selectProvider(id: string): void {
   activeProviderId.value = id;
+  // 换服务商 = 换一套云端资源，旧候选值不能带过去
+  for (const k of Object.keys(remoteOptions)) delete remoteOptions[k];
   // 默认选中该服务商已有的第一个实例，回填其参数
   const first = store.configs.find((c) => c.providerId === id);
   activeConfigId.value = first?.id ?? '';
@@ -302,6 +607,14 @@ function loadIntoForm(cfg?: ProviderConfigView): void {
   if (cfg) {
     form.name = cfg.name;
     form.options = { ...(cfg.options ?? {}) };
+    // 老配置可能没有新加的字段（如「服务商」），用 schema 默认值补齐，
+    // 否则下拉是空的，用户会以为配置坏了
+    for (const f of d.fields) {
+      if (f.secret || f.defaultValue === undefined) continue;
+      if (form.options[f.key] === undefined) {
+        form.options[f.key] = f.defaultValue;
+      }
+    }
     form.secrets = {};
     secretMask.value = { ...(cfg.secretMask ?? {}) };
     form.enabledCapabilities = [...cfg.enabledCapabilities];
@@ -363,6 +676,21 @@ async function onDelete(): Promise<void> {
 async function onSave(): Promise<void> {
   const d = activeDescriptor.value;
   if (!d) return;
+
+  // 必填项兜底：el-form-item 的 required 只是星号，不会真的拦保存
+  const missing = d.fields
+    .filter((f) => {
+      if (!f.required) return false;
+      // 已存在的配置：密钥留空 = 保持原值，不算缺失
+      if (f.secret) return activeConfigId.value ? false : !form.secrets[f.key];
+      const v = form.options[f.key];
+      return v === undefined || v === null || String(v).trim() === '';
+    })
+    .map((f) => f.label);
+  if (missing.length) {
+    ElMessage.warning(`请先填写：${missing.join('、')}`);
+    return;
+  }
 
   // 过滤掉未填写的 secret 字段：留空 = 保持原密钥不变
   const secrets: Record<string, string> = {};
@@ -638,11 +966,11 @@ function barWidth(b: CostBucket): string {
       <aside class="catalog">
         <div class="panel-title">服务商</div>
         <button
-          v-for="c in store.catalog"
-          :key="c.id"
+          v-for="c in catalogEntries"
+          :key="c.key"
           class="catalog-item"
-          :class="{ active: activeProviderId === c.id }"
-          @click="selectProvider(c.id)"
+          :class="{ active: c.providerIds.includes(activeProviderId) }"
+          @click="selectEntry(c)"
         >
           <div class="c-name">{{ c.label }}</div>
           <div class="c-vendor">{{ c.vendor }}</div>
@@ -688,10 +1016,76 @@ function barWidth(b: CostBucket): string {
       <section class="form-panel">
         <template v-if="activeDescriptor">
           <div class="panel-title">
-            {{ activeDescriptor.label }} 配置
+            {{ activeGroup?.label ?? activeDescriptor.label }} 配置
             <span v-if="activeDescriptor.notes" class="notes">
               {{ activeDescriptor.notes }}
             </span>
+          </div>
+
+          <!-- 同一功能多服务商：在菜单内切换，切换即换一套字段与实例 -->
+          <div v-if="activeGroup" class="preset-box vendor-box">
+            <div class="preset-head">
+              <span class="preset-title">服务商</span>
+              <span class="preset-hint">{{ activeDescriptor.vendor }}</span>
+            </div>
+            <el-radio-group
+              :model-value="activeProviderId"
+              class="preset-group"
+              @update:model-value="selectProvider($event as string)"
+            >
+              <el-radio-button
+                v-for="m in groupMembers"
+                :key="m.id"
+                :value="m.id"
+              >
+                {{ vendorLabel(m.id) }}
+                <span
+                  v-if="vendorConfigured(m.id)"
+                  class="vendor-dot"
+                  title="已配置"
+                />
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+
+          <!-- 开通与申请：只给入口和顺序，不写站内文档 -->
+          <div
+            v-if="
+              activeDescriptor.setupSteps?.length || activeDescriptor.applyUrl
+            "
+            class="setup-box"
+          >
+            <div class="setup-head">
+              <span class="setup-title">开通与申请</span>
+              <span class="setup-links">
+                <a
+                  v-if="activeDescriptor.docsUrl"
+                  class="setup-apply"
+                  :href="activeDescriptor.docsUrl"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  接口文档 ↗
+                </a>
+                <a
+                  v-if="applyLink"
+                  class="setup-apply"
+                  :href="applyLink"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  去申请 / 开通 ↗
+                </a>
+              </span>
+            </div>
+            <ol class="setup-steps">
+              <li
+                v-for="(step, i) in activeDescriptor.setupSteps ?? []"
+                :key="i"
+              >
+                {{ step }}
+              </li>
+            </ol>
           </div>
 
           <!-- 配置实例：同一家服务商可配多份（生产 / 备用），支持切换与删除 -->
@@ -731,10 +1125,7 @@ function barWidth(b: CostBucket): string {
 
           <el-form label-position="top" size="small" class="cfg-form">
             <el-form-item label="配置名称">
-              <el-input
-                v-model="form.name"
-                placeholder="如：红狐-生产 / 红狐-备用"
-              />
+              <el-input v-model="form.name" :placeholder="namePlaceholder" />
             </el-form-item>
 
             <!-- 大模型向导：选预设 → 填 Key → 选模型，地址自动带出 -->
@@ -744,6 +1135,15 @@ function barWidth(b: CostBucket): string {
                 <span class="preset-hint">{{
                   activePreset?.hint ?? '选预设自动带出接口地址与推荐模型'
                 }}</span>
+                <a
+                  v-if="activePreset?.applyUrl"
+                  class="setup-apply"
+                  :href="activePreset.applyUrl"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  去申请 / 获取 Key ↗
+                </a>
               </div>
               <el-radio-group
                 v-model="presetKey"
@@ -768,11 +1168,13 @@ function barWidth(b: CostBucket): string {
               :required="f.required"
             >
               <SchemaField
-                :field="f"
+                :field="fieldWithOptions(f)"
                 :model-value="fieldModel(f)"
                 :model-options="f.key === 'model' ? modelOptions : undefined"
                 :mask="f.type === 'password' ? secretMask[f.key] : undefined"
-                @update:model-value="setFieldModel(f, $event)"
+                :remote-loading="loadingOptions[f.key]"
+                @fetch-options="pullOptions(f)"
+                @update:model-value="onFieldChange(f, $event)"
               />
             </el-form-item>
 
@@ -793,7 +1195,7 @@ function barWidth(b: CostBucket): string {
                   :required="f.required"
                 >
                   <SchemaField
-                    :field="f"
+                    :field="fieldWithOptions(f)"
                     :model-value="fieldModel(f)"
                     :model-options="
                       f.key === 'model' ? modelOptions : undefined
@@ -801,7 +1203,9 @@ function barWidth(b: CostBucket): string {
                     :mask="
                       f.type === 'password' ? secretMask[f.key] : undefined
                     "
-                    @update:model-value="setFieldModel(f, $event)"
+                    :remote-loading="loadingOptions[f.key]"
+                    @fetch-options="pullOptions(f)"
+                    @update:model-value="onFieldChange(f, $event)"
                   />
                 </el-form-item>
 
@@ -855,15 +1259,29 @@ function barWidth(b: CostBucket): string {
                 @click="onTest"
                 >连通性测试</el-button
               >
-              <el-alert
-                v-if="testResult"
-                :type="testResult.ok ? 'success' : 'error'"
-                :closable="false"
-                :title="
-                  testResult.detail ?? (testResult.ok ? '连通正常' : '连接失败')
-                "
-                class="test-alert"
-              />
+              <div v-if="testResult" class="test-box">
+                <el-alert
+                  :type="testResult.ok ? 'success' : 'error'"
+                  :closable="false"
+                  :title="
+                    testResult.detail ??
+                    (testResult.ok ? '连通正常' : '连接失败')
+                  "
+                  class="test-alert"
+                />
+                <div v-if="testResult.actions?.length" class="test-actions">
+                  <span class="test-actions-label">去处理：</span>
+                  <a
+                    v-for="a in testResult.actions"
+                    :key="a.url"
+                    :href="a.url"
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  >
+                    {{ a.label }} ↗
+                  </a>
+                </div>
+              </div>
             </div>
           </el-form>
         </template>
@@ -1255,6 +1673,66 @@ function barWidth(b: CostBucket): string {
   flex-wrap: wrap;
 }
 
+/* 服务商切换：与预设区同一套视觉，切换按钮上带「已配置」小绿点 */
+.vendor-box {
+  margin-bottom: 12px;
+}
+
+.setup-box {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  background: #fbfcfd;
+  border: 1px solid #eef0f2;
+  border-radius: 8px;
+}
+
+.setup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.setup-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #1f2329;
+}
+
+.setup-links {
+  display: flex;
+  gap: 14px;
+}
+
+.setup-apply {
+  font-size: 12px;
+  color: #2f6bff;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.setup-apply:hover {
+  text-decoration: underline;
+}
+
+.setup-steps {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #6b7280;
+}
+
+.vendor-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  vertical-align: middle;
+  background: #2f9e6e;
+  border-radius: 50%;
+}
+
 /* ── 高级设置折叠 ── */
 .adv-collapse {
   margin: 4px 0 14px;
@@ -1477,6 +1955,32 @@ function barWidth(b: CostBucket): string {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.test-box {
+  width: 100%;
+}
+
+.test-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.test-actions-label {
+  color: #8f959e;
+}
+
+.test-actions a {
+  color: #2f6bff;
+  text-decoration: none;
+}
+
+.test-actions a:hover {
+  text-decoration: underline;
 }
 
 .test-alert {

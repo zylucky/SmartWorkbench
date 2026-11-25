@@ -52,8 +52,7 @@ export const PIPELINE_ONE_STOP: Pipeline = {
       label: '音色',
       type: 'text',
       required: false,
-      defaultValue: 'xiaoyun',
-      helpText: '系统预置音色 id，克隆音色需先调 tts.clone',
+      helpText: '留空 = 用服务配置里的默认音色；也可填克隆音色 ID',
     },
     {
       key: 'aspectRatio',
@@ -187,7 +186,7 @@ export const PIPELINE_REPLICATE: Pipeline = {
       label: '音色',
       type: 'text',
       required: false,
-      defaultValue: 'xiaoyun',
+      helpText: '留空 = 用服务配置里的默认音色；也可填克隆音色 ID',
     },
     {
       key: 'aspectRatio',
@@ -293,7 +292,7 @@ export const PIPELINE_MIXCUT: Pipeline = {
       label: '音色',
       type: 'text',
       required: false,
-      defaultValue: 'xiaoyun',
+      helpText: '留空 = 用服务配置里的默认音色；也可填克隆音色 ID',
     },
     {
       key: 'assetLibrary',
@@ -383,7 +382,7 @@ export const PIPELINE_ARTICLE_VIDEO: Pipeline = {
       label: '音色',
       type: 'text',
       required: false,
-      defaultValue: 'xiaoyun',
+      helpText: '留空 = 用服务配置里的默认音色；也可填克隆音色 ID',
     },
     {
       key: 'aspectRatio',
@@ -450,11 +449,138 @@ export const PIPELINE_ARTICLE_VIDEO: Pipeline = {
   ],
 };
 
+/**
+ * 管线五：数字人口播成片（火山引擎 OmniHuman / 克隆数字人）。
+ *
+ * 与传统口播的差别只在「画面」：这里由数字人出镜，视频自带音频，
+ * 因此最后一步就是 avatar.render，不再叠本地合成（避免二次混音）。
+ *
+ * 前置条件（缺一个都跑不通，前端会在步骤上标「缺少配置」）：
+ *   1. 语音合成：且产物必须是**公网可访问的音频 URL**（OmniHuman 只收 URL）
+ *   2. 数字人：火山 AK/SK + 人像图片 URL（或克隆形象 ID）
+ *   3. 音频时长 < 60 秒（建议 ≤15 秒，超过效果明显下降）
+ */
+const PIPELINE_DIGITAL_HUMAN: Pipeline = {
+  id: 'digital_human_speech',
+  label: '数字人口播成片',
+  description:
+    '文案 → 配音 → 数字人出镜（火山 / 腾讯 / 阿里，按配置路由），适合口播账号',
+  costRange: [0.8, 1.2],
+  params: [
+    {
+      key: 'topic',
+      label: '选题',
+      type: 'textarea',
+      required: true,
+      placeholder: '一句话说明要讲什么',
+    },
+    {
+      key: 'style',
+      label: '口播风格',
+      type: 'select',
+      defaultValue: '干货科普',
+      options: [
+        { label: '干货科普', value: '干货科普' },
+        { label: '情绪共鸣', value: '情绪共鸣' },
+        { label: '悬念钩子', value: '悬念钩子' },
+        { label: '故事叙述', value: '故事叙述' },
+      ],
+    },
+    {
+      key: 'durationSec',
+      label: '时长（秒）',
+      type: 'number',
+      defaultValue: 15,
+      helpText: '数字人接口要求音频 < 60 秒，建议 ≤15 秒以保证口型自然',
+    },
+    {
+      key: 'voiceId',
+      label: '音色',
+      type: 'text',
+      required: false,
+      placeholder: '留空 = 用服务配置里的默认音色',
+      helpText: '留空 = 用服务配置里的默认音色；也可填克隆音色 ID',
+    },
+    {
+      key: 'imageUrl',
+      label: '人像图片 URL',
+      type: 'text',
+      required: false,
+      placeholder: 'https://.../portrait.jpg',
+      helpText:
+        '留空则使用数字人配置里填的图片；腾讯/阿里的形象由配置决定，忽略此项',
+    },
+    {
+      key: 'prompt',
+      label: '画面提示词',
+      type: 'text',
+      required: false,
+      placeholder: '可选，如「自然微笑，轻微点头」',
+    },
+  ],
+  steps: [
+    {
+      id: 'script',
+      capability: 'llm.chat',
+      operation: 'generate_script',
+      label: '生成文案',
+      input: {
+        topic: '{{ctx.topic}}',
+        style: '{{ctx.style}}',
+        durationSec: '{{ctx.durationSec}}',
+      },
+      depends: [],
+      optional: false,
+    },
+    {
+      id: 'voice',
+      capability: 'tts.synthesize',
+      operation: 'synthesize',
+      label: '配音',
+      input: { text: '{{steps.script.output}}', voiceId: '{{ctx.voiceId}}' },
+      depends: ['script'],
+      optional: false,
+    },
+    {
+      // 配音产物是 base64/本地文件；火山只收公网 URL，必须过一遍上传。
+      // 腾讯/阿里支持文本驱动，音频上传失败时它们会退回用文案，因此这里
+      // 标记为可选：启用对象存储时产出公网地址，未启用也能出片（降级）。
+      id: 'upload',
+      capability: 'storage.upload',
+      operation: 'upload',
+      label: '音频上传',
+      input: {
+        base64: '{{steps.voice.output.audioBase64}}',
+        contentType: 'audio/mpeg',
+        filename: 'voice.mp3',
+      },
+      depends: ['voice'],
+      optional: true,
+    },
+    {
+      id: 'avatar',
+      capability: 'avatar.render',
+      operation: 'renderVideo',
+      label: '数字人出镜',
+      input: {
+        audioUrl: '{{steps.upload.output.url}}',
+        // 文案兜底：腾讯/阿里可文本驱动，火山会自动忽略
+        text: '{{steps.script.output}}',
+        imageUrl: '{{ctx.imageUrl}}',
+        prompt: '{{ctx.prompt}}',
+      },
+      depends: ['upload'],
+      optional: false,
+    },
+  ],
+};
+
 export const BUILTIN_PIPELINES: Pipeline[] = [
   PIPELINE_ONE_STOP,
   PIPELINE_REPLICATE,
   PIPELINE_MIXCUT,
   PIPELINE_ARTICLE_VIDEO,
+  PIPELINE_DIGITAL_HUMAN,
 ];
 
 export function getPipeline(id: string): Pipeline | undefined {
