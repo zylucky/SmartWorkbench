@@ -85,3 +85,6 @@ rf2.json.tmp
 
 # 本地临时文件
 staged.txt
+
+# 手册生成的单文件 HTML（图片 base64 内嵌，体积大且可由脚本重建）
+docs/user-manual.html
