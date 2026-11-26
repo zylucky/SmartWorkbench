@@ -30,12 +30,16 @@ export interface DetailItem {
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { CopyDocument, Link } from '@element-plus/icons-vue';
 import { formatCount } from '@/utils/format';
 
 const props = defineProps<{
   modelValue: boolean;
   item: DetailItem | null;
 }>();
+
+/** 有链接用外链图标，没有（视频号）用复制图标 */
+const openIcon = computed(() => (props.item?.workUrl ? Link : CopyDocument));
 
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void;
@@ -53,25 +57,40 @@ watch(
   },
 );
 
+/**
+ * 指标列表 —— 与作品卡片一致：**上游给了才展示**。
+ *
+ * 缺收藏数/浏览数是两个平台的常态，显示成「0」是假数据；
+ * 这里直接跳过 undefined 项（真实为 0 的仍显示）。
+ */
 const metrics = computed(() => {
   const it = props.item;
   if (!it) return [];
-  const engagement =
-    (it.likeCount ?? 0) +
-    (it.commentCount ?? 0) +
-    (it.collectCount ?? 0) +
-    (it.shareCount ?? 0);
-  const dash = (n: number | undefined): string =>
-    n === undefined || n === null ? '—' : formatCount(n);
 
-  return [
-    { label: '点赞', value: dash(it.likeCount), icon: 'Star' },
-    { label: '互动', value: formatCount(engagement), icon: 'Histogram' },
-    { label: '评论', value: dash(it.commentCount), icon: 'ChatLineRound' },
-    { label: '收藏', value: dash(it.collectCount), icon: 'Collection' },
-    { label: '分享', value: dash(it.shareCount), icon: 'Share' },
-    { label: '浏览', value: dash(it.viewCount), icon: 'View' },
-  ];
+  const parts = [it.likeCount, it.commentCount, it.collectCount, it.shareCount];
+  const hasAny = parts.some((n) => n !== undefined && n !== null);
+
+  const out: Array<{ label: string; value: string; icon: string }> = [];
+  const push = (label: string, icon: string, n?: number): void => {
+    if (n === undefined || n === null) return;
+    out.push({ label, icon, value: formatCount(n) });
+  };
+
+  push('点赞', 'Star', it.likeCount);
+  if (hasAny) {
+    const engagement = parts.reduce<number>((sum, n) => sum + (n ?? 0), 0);
+    out.push({
+      label: '互动',
+      icon: 'Histogram',
+      value: formatCount(engagement),
+    });
+  }
+  push('评论', 'ChatLineRound', it.commentCount);
+  push('收藏', 'Collection', it.collectCount);
+  push('分享', 'Share', it.shareCount);
+  push('浏览', 'View', it.viewCount);
+
+  return out;
 });
 
 function formatTime(value?: string): string {
@@ -139,23 +158,23 @@ function formatTime(value?: string): string {
         </div>
 
         <div v-if="!item.workUrl" class="no-link">
-          该内容未提供原始链接（上游未返回），以下为可获取到的全部信息
+          视频号没有公开的网页播放页（微信侧限制），可用下方「复制标题」到视频号搜索
         </div>
       </div>
     </div>
 
     <template #footer>
       <el-button
-        type="primary"
-        :disabled="!item?.workUrl"
+        class="btn-open"
+        :icon="openIcon"
         @click="item && emit('open-link', item)"
       >
-        打开作品
+        {{ item?.workUrl ? '打开作品' : '复制标题搜索' }}
       </el-button>
       <el-button plain @click="item && emit('collect', item)">
         收藏到选题池
       </el-button>
-      <el-button plain @click="item && emit('extract', item)">
+      <el-button type="primary" @click="item && emit('extract', item)">
         AI解析生成文案
       </el-button>
     </template>
@@ -272,7 +291,8 @@ function formatTime(value?: string): string {
 
 .metrics {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* 同卡片：项数不固定，按可用宽度自适应（弹窗较宽，4 项通常排一行） */
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 10px 14px;
   padding: 12px 0;
   border-top: 1px solid #f2f3f5;
@@ -311,5 +331,19 @@ function formatTime(value?: string): string {
   font-size: 12px;
   color: #8f959e;
   line-height: 1.6;
+}
+
+/* 「打开作品 / 复制标题搜索」：白底描边主色，与卡片按钮同一套层级
+   （实心蓝留给核心动作「AI解析生成文案」）。 */
+.btn-open {
+  --el-button-text-color: #2b5aed;
+  --el-button-bg-color: #ffffff;
+  --el-button-border-color: #c9d7fc;
+  --el-button-hover-text-color: #1f47c9;
+  --el-button-hover-bg-color: #f2f6ff;
+  --el-button-hover-border-color: #2b5aed;
+  --el-button-active-text-color: #1f47c9;
+  --el-button-active-bg-color: #e6eeff;
+  --el-button-active-border-color: #1f47c9;
 }
 </style>

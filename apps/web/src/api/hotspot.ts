@@ -19,9 +19,25 @@ export async function fetchTracks(): Promise<TrackGroup[]> {
   return get<TrackGroup[]>('/hotspot/tracks');
 }
 
+/**
+ * 每日热榜响应。
+ *
+ * 后端统一成 { items, notice? }：
+ *   - items  榜单条目
+ *   - notice 口径 / 降级说明（如「视频号数据源不提供每日热榜」）
+ */
+export interface DailyRankingResponse {
+  items: RankItem[];
+  notice?: string;
+}
+
 /** 每日热榜 */
-export async function fetchDailyRanking(query: RankQuery): Promise<RankItem[]> {
-  return get<RankItem[]>('/hotspot/daily-ranking', { params: query });
+export async function fetchDailyRanking(
+  query: RankQuery,
+): Promise<DailyRankingResponse> {
+  return get<DailyRankingResponse>('/hotspot/daily-ranking', {
+    params: query,
+  });
 }
 
 /** 作品列表响应 */
@@ -42,7 +58,7 @@ export async function fetchWorks(params: {
   return get<WorksResponse>('/hotspot/works', {
     params: {
       track: params.track,
-      platform: params.platform ?? 'shipinhao',
+      platform: params.platform ?? 'douyin',
       sort: params.sort ?? 'comprehensive',
       keyword: params.keyword ?? '',
       page: params.page ?? 1,

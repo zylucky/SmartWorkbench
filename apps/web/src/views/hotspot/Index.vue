@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus';
 import { useHotspotStore } from '@/stores/hotspot';
 import { toastError } from '@/api/client';
 import { formatCount } from '@/utils/format';
+import { copyText } from '@/utils/clipboard';
 import WorkCard from '@/components/work/WorkCard.vue';
 import ExtractDialog from '@/components/work/ExtractDialog.vue';
 import DetailDialog, {
@@ -48,6 +49,32 @@ const rankDateText = computed(() => {
   const dd = String(d.getDate()).padStart(2, '0');
   return `${d.getFullYear()}-${mm}-${dd}`;
 });
+
+/** 平台展示名（热榜标题右侧只读显示） */
+const platformLabel = computed(() =>
+  store.platform === 'douyin' ? '抖音' : '视频号',
+);
+
+/**
+ * 公共筛选条的能力说明。
+ *
+ * 两个平台能看的东西不一样，与其让用户点进去发现空白，
+ * 不如在选择器旁边直接写清楚 —— 「哪里不能做什么」提前告知，比事后解释便宜。
+ */
+const platformDesc = computed(() =>
+  store.platform === 'douyin'
+    ? '作品流 + 每日热榜均可用（作品流不支持排序：数据源限制）'
+    : '作品流可用；视频号无官方日榜，右栏为空态',
+);
+
+/**
+ * 视频号没有官方日榜：引导到作品区按「最多点赞」看该赛道爆款 ——
+ * 内容与热榜等效，且是真实数据。
+ */
+function viewShipinhaoHot(): void {
+  store.setSort('most_liked');
+  ElMessage.success('已切到作品区「最多点赞」：这就是视频号该赛道的爆款榜');
+}
 
 /**
  * 分组 → 图标。
@@ -150,7 +177,7 @@ function openRankDetail(item: RankItem): void {
     likeCount: item.likeCount,
     commentCount: item.commentCount,
     shareCount: item.shareCount,
-    platform: store.rankPlatform,
+    platform: store.platform,
     track: '每日热榜',
     extra: `每日热榜 · 第 ${item.rank} 名`,
   };
@@ -161,25 +188,39 @@ function openRankDetail(item: RankItem): void {
 function detailToWork(item: DetailItem): Work {
   return {
     id: item.id,
-    platform: item.platform ?? store.rankPlatform,
+    platform: item.platform ?? store.platform,
     track: item.track ?? '',
     title: item.title,
     author: item.author ?? '',
     authorFans: item.authorFans,
     coverUrl: item.coverUrl,
     workUrl: item.workUrl,
-    likeCount: item.likeCount ?? 0,
-    commentCount: item.commentCount ?? 0,
-    collectCount: item.collectCount ?? 0,
-    shareCount: item.shareCount ?? 0,
-    viewCount: item.viewCount ?? 0,
+    // 指标原样带过去：上游没给的保持 undefined，展示层再决定是否显示
+    likeCount: item.likeCount,
+    commentCount: item.commentCount,
+    collectCount: item.collectCount,
+    shareCount: item.shareCount,
+    viewCount: item.viewCount,
     topics: item.topics ?? [],
     publishedAt: item.publishedAt,
   };
 }
 
-function onDetailLink(item: DetailItem): void {
-  if (item.workUrl) window.open(item.workUrl, '_blank', 'noopener');
+async function onDetailLink(item: DetailItem): Promise<void> {
+  const url = item.workUrl;
+  // 与 WorkCard 同样的防护：非 http(s) 链接不让 window.open
+  // （脏值会被浏览器按 localhost 相对路径解析后弹回热点首页）
+  if (url && /^https?:\/\//i.test(url)) {
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+  // 没有链接（视频号）：复制标题，用户去平台搜索
+  const ok = await copyText(item.title?.trim() ?? '');
+  ElMessage[ok ? 'success' : 'info'](
+    ok
+      ? '已复制标题，粘贴到视频号搜索即可找到该作品'
+      : '该作品没有可打开的链接，请手动选中标题复制',
+  );
 }
 
 function onDetailCollect(item: DetailItem): void {
@@ -280,184 +321,246 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 
 <template>
   <div class="hotspot-page">
-    <!-- 左栏：赛道树 -->
-    <aside class="col-tracks">
-      <div class="col-title">
-        <span class="col-title-main">
-          <el-icon class="col-title-icon"><Compass /></el-icon>
-          <span>赛道</span>
-        </span>
-      </div>
-      <div class="track-groups">
-        <div v-for="g in store.trackGroups" :key="g.group" class="track-group">
-          <div class="group-name">
-            <el-icon class="group-icon" aria-hidden="true">
-              <component :is="groupIcon(g.group)" />
-            </el-icon>
-            <span class="group-label">{{ g.group }}</span>
-            <span class="group-count">{{ g.items.length }}</span>
-          </div>
-          <div class="track-grid">
-            <button
-              v-for="item in g.items"
-              :key="item.label"
-              class="track-item"
-              :class="{ active: store.currentTrack === item.label }"
-              :title="item.label"
-              @click="store.selectTrack(item.label)"
-            >
-              <span class="track-label">{{ item.label }}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </aside>
+    <!-- 公共筛选条：数据平台同时作用于作品区（中栏）与每日热榜（右栏） -->
+    <div class="hotspot-filter">
+      <span class="filter-label">数据平台</span>
+      <el-radio-group
+        :model-value="store.platform"
+        @update:model-value="store.setPlatform($event as string)"
+      >
+        <el-radio-button value="douyin">抖音</el-radio-button>
+        <el-radio-button value="shipinhao">视频号</el-radio-button>
+      </el-radio-group>
+      <span class="filter-desc">{{ platformDesc }}</span>
+      <span class="filter-source">数据源：红狐</span>
+    </div>
 
-    <!-- 中栏：作品流 -->
-    <section class="col-works">
-      <div class="col-toolbar">
-        <el-input
-          v-model="store.keyword"
-          placeholder="搜索作品"
-          clearable
-          style="width: 300px"
-          @keyup.enter="store.loadWorks()"
-          @clear="store.loadWorks()"
-        />
-        <el-radio-group
-          :model-value="store.sort"
-          @update:model-value="store.setSort($event as never)"
-        >
-          <el-radio-button
-            v-for="o in sortOptions"
-            :key="o.value"
-            :value="o.value"
+    <div class="hotspot-grid">
+      <!-- 左栏：赛道树 -->
+      <aside class="col-tracks">
+        <div class="col-title">
+          <span class="col-title-main">
+            <el-icon class="col-title-icon"><Compass /></el-icon>
+            <span>赛道</span>
+          </span>
+        </div>
+        <div class="track-groups">
+          <div
+            v-for="g in store.trackGroups"
+            :key="g.group"
+            class="track-group"
           >
-            {{ o.label }}
-          </el-radio-button>
-        </el-radio-group>
-        <span class="total">共 {{ formatCount(store.worksTotal) }} 条</span>
-        <el-button plain @click="onOpenTopics"> 选题池 </el-button>
-      </div>
-
-      <div v-loading="store.worksLoading" class="works-body">
-        <el-empty
-          v-if="!store.worksLoading && store.works.length === 0"
-          :description="
-            store.worksError ||
-            '暂无作品数据。请先在「服务配置」中配置红狐数据源。'
-          "
-        />
-        <div v-else class="works-grid">
-          <WorkCard
-            v-for="w in store.works"
-            :key="w.id"
-            :work="w"
-            @extract="openExtract(w)"
-            @collect="onCollect(w)"
-            @detail="openWorkDetail"
-          />
-        </div>
-      </div>
-    </section>
-
-    <!-- 右栏：每日热榜 -->
-    <aside class="col-rank">
-      <div class="rank-head">
-        <div class="rank-head-row">
-          <span class="rank-title-text">每日热榜</span>
-          <div class="rank-tools">
-            <el-select
-              :model-value="store.rankPlatform"
-              size="small"
-              @update:model-value="store.setRankPlatform($event as string)"
-            >
-              <el-option label="抖音" value="douyin" />
-              <el-option label="视频号" value="shipinhao" />
-            </el-select>
-          </div>
-        </div>
-        <!-- 榜单日期：只展示不用下拉（当前只有「最新」一种） -->
-        <div class="rank-date-line">
-          <span class="rank-date-label">榜单日期</span>
-          <span class="rank-date-value">{{ rankDateText }}</span>
-        </div>
-      </div>
-
-      <div v-loading="store.ranksLoading" class="rank-body">
-        <el-empty
-          v-if="!store.ranksLoading && store.ranks.length === 0"
-          :description="
-            store.ranksError || '暂无热榜数据，请稍后重试或检查服务配置'
-          "
-          :image-size="60"
-        />
-        <ol v-else class="rank-list">
-          <li
-            v-for="item in store.ranks"
-            :key="item.rank"
-            class="rank-item"
-            @click="openRankDetail(item)"
-          >
-            <!-- 封面常驻（无图用占位块），序号角标悬浮左上角，省掉整列宽度 -->
-            <div class="rank-cover">
-              <img
-                v-if="item.coverUrl && !coverFailed[item.coverUrl]"
-                :src="item.coverUrl"
-                :alt="item.title"
-                loading="lazy"
-                @error="coverFailed[item.coverUrl!] = true"
-              />
-              <div v-else class="rank-cover-ph">
-                <el-icon><VideoPlay /></el-icon>
-              </div>
-              <span
-                class="rank-no"
-                :class="`top-${item.rank <= 3 ? item.rank : 'n'}`"
+            <div class="group-name">
+              <el-icon class="group-icon" aria-hidden="true">
+                <component :is="groupIcon(g.group)" />
+              </el-icon>
+              <span class="group-label">{{ g.group }}</span>
+              <span class="group-count">{{ g.items.length }}</span>
+            </div>
+            <div class="track-grid">
+              <button
+                v-for="item in g.items"
+                :key="item.label"
+                class="track-item"
+                :class="{ active: store.currentTrack === item.label }"
+                :title="item.label"
+                @click="store.selectTrack(item.label)"
               >
-                {{ item.rank }}
+                <span class="track-label">{{ item.label }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 中栏：作品流 -->
+      <section class="col-works">
+        <div class="col-toolbar">
+          <el-input
+            v-model="store.keyword"
+            placeholder="搜索作品"
+            clearable
+            style="width: 260px"
+            @keyup.enter="store.loadWorks()"
+            @clear="store.loadWorks()"
+          />
+          <el-radio-group
+            :model-value="store.sort"
+            @update:model-value="store.setSort($event as never)"
+          >
+            <el-radio-button
+              v-for="o in sortOptions"
+              :key="o.value"
+              :value="o.value"
+              :disabled="
+                store.platform === 'douyin' && o.value !== 'comprehensive'
+              "
+            >
+              {{ o.label }}
+            </el-radio-button>
+          </el-radio-group>
+          <span v-if="store.platform === 'douyin'" class="sort-hint">
+            抖音数据源不支持排序
+          </span>
+          <span class="total">共 {{ formatCount(store.worksTotal) }} 条</span>
+          <el-button plain @click="onOpenTopics"> 选题池 </el-button>
+        </div>
+
+        <div v-loading="store.worksLoading" class="works-body">
+          <el-empty
+            v-if="!store.worksLoading && store.works.length === 0"
+            :description="
+              store.worksError ||
+              '暂无作品数据。请先在「服务配置」中配置红狐数据源。'
+            "
+          />
+          <template v-else>
+            <div class="works-grid">
+              <WorkCard
+                v-for="w in store.works"
+                :key="w.id"
+                :work="w"
+                @extract="openExtract(w)"
+                @collect="onCollect(w)"
+                @detail="openWorkDetail"
+              />
+            </div>
+            <!-- 加载更多：上游按次计费，不做自动无限滚动，由用户决定是否继续 -->
+            <div class="works-more">
+              <el-button
+                v-if="store.worksHasMore"
+                plain
+                :loading="store.worksMoreLoading"
+                @click="store.loadMoreWorks()"
+              >
+                加载更多（已显示 {{ store.works.length }} / 共
+                {{ formatCount(store.worksTotal) }} 条）
+              </el-button>
+              <span v-else class="works-end">
+                已显示全部 {{ store.works.length }} 条
               </span>
             </div>
+          </template>
+        </div>
+      </section>
 
-            <div class="rank-main">
-              <div class="rank-title">
-                <el-tag
-                  v-if="item.source"
-                  size="small"
-                  type="warning"
-                  effect="plain"
-                  class="rank-source"
-                >
-                  降级 · {{ item.source }}
-                </el-tag>
-                {{ item.title }}
-              </div>
-              <div class="rank-meta">
-                {{ item.author }}
-                <span v-if="item.authorFans"
-                  >· {{ formatCount(item.authorFans) }}粉丝</span
-                >
-              </div>
-              <!-- 指标图标与作品卡片保持同一套（Star / ChatLineRound / Share） -->
-              <div class="rank-stats">
-                <span>
-                  <el-icon class="rs-icon"><Star /></el-icon>赞
-                  {{ formatCount(item.likeCount) }}
-                </span>
-                <span>
-                  <el-icon class="rs-icon"><ChatLineRound /></el-icon>评
-                  {{ formatCount(item.commentCount) }}
-                </span>
-                <span>
-                  <el-icon class="rs-icon"><Share /></el-icon>享
-                  {{ formatCount(item.shareCount) }}
-                </span>
-              </div>
+      <!-- 右栏：每日热榜 -->
+      <aside class="col-rank">
+        <div class="rank-head">
+          <div class="rank-head-row">
+            <span class="rank-title-text">每日热榜</span>
+            <div class="rank-tools">
+              <!-- 平台由顶部公共筛选决定，这里只显示当前值（不重复提供一个下拉） -->
+              <span class="rank-platform">{{ platformLabel }}</span>
             </div>
-          </li>
-        </ol>
-      </div>
-    </aside>
+          </div>
+          <!-- 榜单日期：只展示不用下拉（当前只有「最新」一种）
+             视频号没有官方日榜，日期对它不成立，直接不显示 -->
+          <div v-if="store.platform !== 'shipinhao'" class="rank-date-line">
+            <span class="rank-date-label">榜单日期</span>
+            <span class="rank-date-value">{{ rankDateText }}</span>
+          </div>
+        </div>
+
+        <div v-loading="store.ranksLoading" class="rank-body">
+          <el-empty
+            v-if="!store.ranksLoading && store.ranks.length === 0"
+            :description="
+              store.ranksError ||
+              store.ranksNotice ||
+              '暂无热榜数据，请稍后重试或检查服务配置'
+            "
+            :image-size="60"
+          >
+            <!-- 视频号没有官方日榜：与其让用户反复切过来看到空，
+               直接给两条可执行的路（换成抖音的榜，或看视频号等价内容） -->
+            <template v-if="store.platform === 'shipinhao'">
+              <el-button
+                size="small"
+                type="primary"
+                @click="store.setPlatform('douyin')"
+              >
+                切到抖音看热榜
+              </el-button>
+              <el-button size="small" plain @click="viewShipinhaoHot">
+                看视频号爆款（按点赞）
+              </el-button>
+            </template>
+          </el-empty>
+          <ol v-else class="rank-list">
+            <li
+              v-for="item in store.ranks"
+              :key="item.rank"
+              class="rank-item"
+              @click="openRankDetail(item)"
+            >
+              <!-- 封面常驻（无图用占位块），序号角标悬浮左上角，省掉整列宽度 -->
+              <div class="rank-cover">
+                <img
+                  v-if="item.coverUrl && !coverFailed[item.coverUrl]"
+                  :src="item.coverUrl"
+                  :alt="item.title"
+                  loading="lazy"
+                  @error="coverFailed[item.coverUrl!] = true"
+                />
+                <div v-else class="rank-cover-ph">
+                  <el-icon><VideoPlay /></el-icon>
+                </div>
+                <span
+                  class="rank-no"
+                  :class="`top-${item.rank <= 3 ? item.rank : 'n'}`"
+                >
+                  {{ item.rank }}
+                </span>
+              </div>
+
+              <div class="rank-main">
+                <div class="rank-title">
+                  <el-tag
+                    v-if="item.source"
+                    size="small"
+                    type="warning"
+                    effect="plain"
+                    class="rank-source"
+                  >
+                    降级 · {{ item.source }}
+                  </el-tag>
+                  {{ item.title }}
+                </div>
+                <div class="rank-meta">
+                  {{ item.author }}
+                  <span v-if="item.authorFans"
+                    >· {{ formatCount(item.authorFans) }}粉丝</span
+                  >
+                </div>
+                <!-- 指标图标与作品卡片保持同一套（Star / ChatLineRound / Share） -->
+                <!-- 指标上游给了才显示：缺的（如评论数）直接不占位，不显示假的 0 -->
+                <div class="rank-stats">
+                  <span v-if="item.likeCount !== undefined">
+                    <el-icon class="rs-icon"><Star /></el-icon>赞
+                    {{ formatCount(item.likeCount) }}
+                  </span>
+                  <span v-if="item.commentCount !== undefined">
+                    <el-icon class="rs-icon"><ChatLineRound /></el-icon>评
+                    {{ formatCount(item.commentCount) }}
+                  </span>
+                  <span v-if="item.shareCount !== undefined">
+                    <el-icon class="rs-icon"><Share /></el-icon>享
+                    {{ formatCount(item.shareCount) }}
+                  </span>
+                </div>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <!-- 口径备注：常驻栏底、不随列表滚动 ——
+           放在列表末尾的话，用户不滚到底根本看不到「这不是官方榜」 -->
+        <div v-if="store.ranks.length && store.ranksNotice" class="rank-notice">
+          {{ store.ranksNotice }}
+        </div>
+      </aside>
+    </div>
 
     <ExtractDialog
       v-model="dialogVisible"
@@ -634,12 +737,66 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 
 <style scoped>
 .hotspot-page {
-  display: grid;
-  grid-template-columns: 262px 1fr 320px;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   padding: 12px;
   height: 100%;
   min-height: 0;
+}
+
+/* 公共筛选条：横跨三栏上方，平台对作品区与热榜同时生效 */
+.hotspot-filter {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 46px;
+  padding: 0 16px;
+  background: #fff;
+  border: 1px solid #eef0f2;
+  border-radius: 10px;
+}
+
+.filter-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #606266;
+  white-space: nowrap;
+}
+
+/* 能力说明：比正文小一号、灰一档，不抢平台的视觉重心 */
+.filter-desc {
+  font-size: 12.5px;
+  color: #8f959e;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filter-source {
+  margin-left: auto;
+  font-size: 12px;
+  color: #b1b3b8;
+  white-space: nowrap;
+}
+
+.hotspot-grid {
+  display: grid;
+  grid-template-columns: 262px 1fr 320px;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 热榜标题右侧的平台标识（只读，平台切换在顶部公共筛选条） */
+.rank-platform {
+  font-size: 12px;
+  color: #8f959e;
+  padding: 2px 8px;
+  background: #f5f6f7;
+  border-radius: 9px;
+  white-space: nowrap;
 }
 
 .rank-tools {
@@ -826,7 +983,9 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   min-width: 0;
   height: 36px;
   padding: 0 10px;
-  border: 1px solid transparent;
+  /* 常驻细边框：赛道之间有个边界，28 个平铺的文字块才不糊成一片。
+     1px 一直存在（未选中是浅灰），选中时只换颜色，不会因加边框而抖动布局。 */
+  border: 1px solid #e9ebef;
   border-radius: 6px;
   background: transparent;
   font-size: 14px;
@@ -846,12 +1005,14 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
 
 .track-item:hover {
   background: #f7f8fa;
+  border-color: #d8dce3;
   color: #1f2329;
 }
 
 .track-item.active {
   background: #eaf0ff;
-  border-color: #d6e2ff;
+  /* 边框跟着文字色走：选中态是「一整块都在强调」，而不是文字蓝、边框浅蓝 */
+  border-color: #2b5aed;
   color: #2b5aed;
   font-weight: 500;
 }
@@ -865,6 +1026,13 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   gap: 14px;
   padding: 0 16px;
   border-bottom: 1px solid #f0f1f2;
+}
+
+/* 抖音不支持排序时的内联提示：不抢宽度，也不让工具栏换行 */
+.sort-hint {
+  font-size: 12px;
+  color: #a8abb2;
+  white-space: nowrap;
 }
 
 .total {
@@ -887,6 +1055,19 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
   gap: 18px;
 }
 
+/* 「加载更多」行：居中、与卡片留出呼吸位，不抢卡片视觉 */
+.works-more {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 18px 0 6px;
+}
+
+.works-end {
+  font-size: 13px;
+  color: #a8abb2;
+}
+
 .rank-body {
   flex: 1;
   min-height: 0;
@@ -895,6 +1076,17 @@ async function onDeleteTopic(topic: Topic): Promise<void> {
      指标行宽出几个像素就冒出横向滚动条，这里显式关掉 */
   overflow-x: hidden;
   padding: 10px 0;
+}
+
+/* 榜单口径备注：常驻栏底（不随列表滚动），说明「这一栏是什么、不是什么」 */
+.rank-notice {
+  flex: 0 0 auto;
+  margin: 0 14px 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #eef0f2;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #a8abb2;
 }
 
 .rank-list {

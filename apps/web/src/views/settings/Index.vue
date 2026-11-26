@@ -124,8 +124,12 @@ const LLM_PRESETS: LlmPreset[] = [
     key: 'doubao',
     label: '豆包',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    models: ['doubao-pro-32k', 'doubao-lite-32k'],
-    hint: '火山方舟控制台开通推理接入点',
+    models: [
+      'doubao-seed-2-1-lite-260915',
+      'doubao-seed-2-1-turbo-260628',
+      'doubao-seed-2-1-pro-260915',
+    ],
+    hint: '方舟一键开通即用，每模型送 50 万 token 免费额度；安心体验开启时超额自动暂停、不扣费',
     applyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apikey',
   },
   {
@@ -289,7 +293,7 @@ const readiness = computed(() => {
     {
       label: '热点数据',
       ok: caps.has('hotspot.ranking') || caps.has('hotspot.works'),
-      providerId: 'redfox',
+      providerId: providerForCapability('hotspot.ranking', 'redfox'),
     },
     {
       label: 'AI 文案',
@@ -387,6 +391,16 @@ const PROVIDER_GROUPS: ProviderGroup[] = [
       'tencent-cos': '腾讯云 COS',
     },
   },
+  {
+    key: 'hotspot',
+    label: '热点数据源',
+    vendor: '红狐 / TikHub',
+    providerIds: ['redfox', 'tikhub'],
+    aliases: {
+      redfox: '红狐数据',
+      tikhub: 'TikHub',
+    },
+  },
 ];
 
 interface CatalogEntry {
@@ -468,7 +482,9 @@ function selectEntry(entry: CatalogEntry): void {
 
 /** 配置名称占位：跟着当前功能走，别再写死「红狐」 */
 const namePlaceholder = computed(() => {
-  const label = activeDescriptor.value?.label ?? '服务';
+  // 组内用功能名（如「热点数据源」），不带服务商前缀
+  const label =
+    activeGroup.value?.label ?? activeDescriptor.value?.label ?? '服务';
   const base = label.replace(/（[^）]*）/g, '').trim();
   return `如：${base}-生产 / ${base}-备用`;
 });

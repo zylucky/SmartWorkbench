@@ -132,7 +132,7 @@ export class ComposeProvider extends BaseProvider {
 
     switch (operation) {
       case 'compose':
-        return this.compose(data, svc.ffmpeg);
+        return this.compose(this.normalizeComposeInput(data), svc.ffmpeg);
 
       case 'matchClips':
         return this.matchClips(data, svc.library);
@@ -209,6 +209,73 @@ export class ComposeProvider extends BaseProvider {
       localPath: filePath,
       size: buffer.length,
       kind: 'local',
+    };
+  }
+
+  /**
+   * 管线入参 → compose() 内部参数。
+   *
+   * 管线步骤声明的是语义字段（audioUrl / visuals / aspectRatio），
+   * compose() 要的是本地文件参数（clips / audioPath / outputPath）。
+   * 这里做一层适配并补默认值（输出路径、画幅映射），管线保持声明式。
+   */
+  private normalizeComposeInput(
+    data: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const rawClips = data.clips ?? data.visuals ?? [];
+    const clips = (Array.isArray(rawClips) ? rawClips : [rawClips])
+      .map((v) => {
+        if (typeof v === 'string') return v.trim();
+        const rec = (v ?? {}) as Record<string, unknown>;
+        return String(rec.url ?? rec.path ?? rec.outputPath ?? '').trim();
+      })
+      .filter((v): v is string => Boolean(v));
+
+    const audioPath = String(
+      data.audioPath ?? data.audioUrl ?? data.audioBase64 ?? '',
+    ).trim();
+
+    // 输出路径不填时落 storage/outputs，别让「缺少 outputPath」挡住整条链
+    let outputPath = String(data.outputPath ?? '').trim();
+    if (!outputPath) {
+      const outDir = resolve(
+        __dirname,
+        '../../../../../..',
+        'storage',
+        'outputs',
+      );
+      outputPath = resolve(outDir, `output-${Date.now()}.mp4`);
+    }
+
+    // 字幕只认字幕文件；asr 的文本产出交给 compose() 里的「按脚本生成」兜底
+    const subtitle = String(data.subtitle ?? '');
+    const subtitlePath = String(data.subtitlePath ?? '').trim()
+      ? String(data.subtitlePath)
+      : /\.(srt|ass|vtt)$/i.test(subtitle)
+        ? subtitle
+        : '';
+
+    const bgmPath = String(data.bgmPath ?? data.bgm ?? '').trim() || undefined;
+
+    // 画幅：显式宽高优先，否则按 aspectRatio 映射（9:16 竖屏为默认）
+    const aspect = String(data.aspectRatio ?? '9:16');
+    const [w, h] =
+      aspect === '16:9'
+        ? [1920, 1080]
+        : aspect === '1:1'
+          ? [1080, 1080]
+          : [1080, 1920];
+
+    return {
+      ...data,
+      clips,
+      audioPath,
+      outputPath,
+      subtitlePath,
+      bgmPath,
+      audioDuration: Number(data.audioDuration ?? 0),
+      width: Number(data.width ?? w),
+      height: Number(data.height ?? h),
     };
   }
 

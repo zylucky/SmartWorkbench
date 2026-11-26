@@ -22,10 +22,22 @@ import type { RankItem, Work } from '@shuzi/contracts';
  * 上游改字段时只改这里。
  */
 
-/** 安全取数字 */
+/** 安全取数字（缺失按 0，仅用于求和等必须数值的场景） */
 function num(v: unknown): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * 安全取数字，但**保留「上游没给」**。
+ *
+ * 计数字段不能用 0 兜底：视频号 / 抖音的作品流都不返回收藏数和浏览数，
+ * 兜成 0 会让前端把「没有这项数据」显示成「收藏 0」，是假数据。
+ */
+function optNum(v: unknown): number | undefined {
+  if (v === null || v === undefined || v === '') return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
 }
 
 /** 安全取字符串 */
@@ -72,23 +84,53 @@ export function parseTopics(raw: unknown): string[] {
 }
 
 /**
+ * 校验候选链接是否真的是 URL。
+ *
+ * 上游的 videoUrl 字段经常塞的不是链接而是占位提示
+ * （如「广域库的video URL 返回请前往可以提供eid /object ID 去下载视频链接的接口」），
+ * 原样透传给前端后，window.open 把一串中文当相对路径打开
+ * → 浏览器访问 localhost/中文 → 路由兜底 → 弹回热点首页。
+ * 这里只放行 http(s) / 协议相对地址，其余一律视为「无链接」。
+ */
+function asHttpUrl(v: unknown): string | undefined {
+  const s = str(v).trim();
+  if (!s) return undefined;
+  return /^https?:\/\//i.test(s) || s.startsWith('//') ? s : undefined;
+}
+
+/**
  * 拼作品链接。
  *
- * 视频号的可打开地址是 `feed?oid=xx&nid=yy` 形态，单靠 objectId 拼不出来，
- * 上游没回 oid/nid 或直链时宁可留空 —— 前端会明确提示「未提供链接」，
- * 而不是给一个打不开的假地址。
+ * 分平台处理，实测结论：
+ *   - **抖音**：作品页地址就是 `https://www.douyin.com/video/{aweme_id}`，
+ *     `photoId` 正是 aweme_id（19 位数字）。真实浏览器打开会渲染完整作品页
+ *     （标题、作者、播放器都在，未登录也能看），所以这里直接拼出来。
+ *   - **视频号**：`channels.weixin.qq.com` 的所有页面都要求微信客户端环境，
+ *     非微信请求一律返回 `{"errMsg":"非法请求","errCode":10012}`；
+ *     视频号也没有公开的 web 播放页。上游又不返回 oid/nid，因此**拼不出链接**，
+ *     留空由前端退化为「复制标题去平台搜索」。
  */
-function buildWorkUrl(raw: Record<string, unknown>): string | undefined {
-  const direct = str(
-    raw.url ??
-      raw.workUrl ??
-      raw.videoUrl ??
-      raw.shareUrl ??
-      raw.jumpUrl ??
-      raw.link ??
-      '',
-  );
+function buildWorkUrl(
+  raw: Record<string, unknown>,
+  platform: 'shipinhao' | 'douyin',
+): string | undefined {
+  const direct =
+    asHttpUrl(raw.url) ??
+    asHttpUrl(raw.workUrl) ??
+    asHttpUrl(raw.videoUrl) ??
+    asHttpUrl(raw.shareUrl) ??
+    asHttpUrl(raw.jumpUrl) ??
+    asHttpUrl(raw.link);
   if (direct) return direct;
+
+  if (platform === 'douyin') {
+    const awemeId = str(raw.photoId ?? raw.awemeId ?? raw.videoId ?? '').trim();
+    // 只接受纯数字作品号，避免把脏值拼进 URL
+    if (/^\d{15,20}$/.test(awemeId)) {
+      return `https://www.douyin.com/video/${awemeId}`;
+    }
+    return undefined;
+  }
 
   const oid = str(raw.oid ?? '');
   const nid = str(raw.nid ?? '');
@@ -99,11 +141,19 @@ function buildWorkUrl(raw: Record<string, unknown>): string | undefined {
 }
 
 /**
- * 视频号作品 → 契约 Work。
+ * 作品 → 契约 Work。
  *
- * 同时兼容 AI 作品流（querySphAiMsgs）与作品搜索（searchWork）两套字段。
+ * 同时兼容三种上游字段：视频号 AI 作品流（querySphAiMsgs）、
+ * 视频号作品搜索（searchWork）、抖音 AI 作品流（queryDyAiMsgs）。
+ *
+ * 抖音流的字段与视频号 AI 流几乎一致（title/userName/likeCount/coverUrl/gmtCreate），
+ * 所以共用一套映射，只把 platform 显式传进来 —— 上游返回的 `platform` 字段是数字（1），
+ * 不能直接当平台标识用。
  */
-export function toWork(raw: Record<string, unknown>): Work {
+export function toWork(
+  raw: Record<string, unknown>,
+  platform: 'shipinhao' | 'douyin' = 'shipinhao',
+): Work {
   const topics = parseTopics(raw.topic ?? raw.topics);
   const typeTopics = parseTopics(raw.type);
   const id = str(
@@ -112,18 +162,18 @@ export function toWork(raw: Record<string, unknown>): Work {
 
   return {
     id,
-    platform: 'shipinhao',
+    platform,
     track: str(raw.category ?? ''),
     title: str(raw.title ?? raw.description ?? '').trim(),
     author: str(raw.userName ?? raw.nickname ?? raw.accountName ?? '').trim(),
     authorFans: num(raw.followerCount ?? raw.fansCount ?? 0) || undefined,
     coverUrl: str(raw.coverUrl ?? raw.thumbUrl ?? '') || undefined,
-    workUrl: buildWorkUrl(raw),
-    likeCount: num(raw.likeCount),
-    commentCount: num(raw.commentCount),
-    collectCount: num(raw.favCount ?? raw.collectCount),
-    shareCount: num(raw.shareCount ?? raw.forwardCount),
-    viewCount: num(raw.viewCount ?? raw.playCount),
+    workUrl: buildWorkUrl(raw, platform),
+    likeCount: optNum(raw.likeCount),
+    commentCount: optNum(raw.commentCount),
+    collectCount: optNum(raw.favCount ?? raw.collectCount),
+    shareCount: optNum(raw.shareCount ?? raw.forwardCount),
+    viewCount: optNum(raw.viewCount ?? raw.playCount),
     topics: topics.length > 0 ? topics : typeTopics,
     publishedAt:
       str(raw.gmtCreate ?? raw.publishTime ?? raw.publishedAt ?? '') ||
@@ -148,13 +198,17 @@ export function toRankItem(raw: Record<string, unknown>, index = 0): RankItem {
     title: str(raw.title ?? raw.content ?? raw.description ?? '').trim(),
     author: str(raw.accountName ?? raw.nickname ?? '').trim(),
     authorFans: num(raw.followerCount ?? raw.fansCount ?? 0) || undefined,
-    likeCount: num(raw.likeCount),
-    commentCount: num(raw.commentCount),
-    shareCount: num(raw.shareCount ?? raw.forwardCount ?? raw.repostCount),
+    likeCount: optNum(raw.likeCount),
+    commentCount: optNum(raw.commentCount),
+    shareCount: optNum(raw.shareCount ?? raw.forwardCount ?? raw.repostCount),
     coverUrl:
       str(raw.coverUrl ?? raw.thumbUrl ?? raw.cover ?? raw.imageUrl ?? '') ||
       undefined,
-    workUrl: str(raw.workUrl ?? raw.videoUrl ?? '') || undefined,
+    workUrl:
+      asHttpUrl(raw.workUrl) ??
+      asHttpUrl(raw.videoUrl) ??
+      asHttpUrl(raw.shareUrl) ??
+      asHttpUrl(raw.url),
   };
 }
 
@@ -164,6 +218,25 @@ export function toRankItem(raw: Record<string, unknown>, index = 0): RankItem {
  */
 export function isInsufficientCredits(code: number): boolean {
   return code === 3210 || code === 3201;
+}
+
+/**
+ * 平台统一排序枚举 → 红狐 searchWork 的中文排序词。
+ *
+ * 上游只认「最新 / 最多点赞 / 最多收藏 / 综合」这几个中文值，
+ * 传英文或不传都会**静默回退默认序** —— 之前「点最新没变化」就是这么来的。
+ */
+export function mapSortToRedFox(sort: unknown): string {
+  switch (String(sort ?? '')) {
+    case 'latest':
+      return '最新';
+    case 'most_liked':
+      return '最多点赞';
+    case 'most_collected':
+      return '最多收藏';
+    default:
+      return '综合';
+  }
 }
 
 /** 红狐成功码 */

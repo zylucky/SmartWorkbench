@@ -42,6 +42,49 @@ export interface RunResult {
   totalEstimatedCost: { amount: number; unit: string };
 }
 
+/**
+ * 模板取值（纯函数，便于单测）。
+ *
+ * 约定：`{{steps.<步骤id>.output[.字段]}}` 取步骤产出，
+ * `{{ctx.<参数>}}` 取本次运行入参。
+ * 路径是相对**步骤结果对象**（含 output 等字段）解析的，
+ * 所以 `{{steps.script.output}}` = 步骤 output 本体（字符串文案），
+ * `{{steps.voice.output.url}}` = 步骤 output 里的 url 字段。
+ */
+export function resolveTemplateValue(
+  template: string,
+  results: Map<string, StepResult>,
+  ctxInput: Record<string, unknown>,
+): unknown {
+  const m = template.match(/^\{\{(.+)\}\}$/);
+  if (!m) return template;
+  const path = (m[1] ?? '').trim();
+
+  if (path.startsWith('ctx.')) {
+    return getByPath(ctxInput, path.slice(4));
+  }
+  if (path.startsWith('steps.')) {
+    const rest = path.slice(6);
+    const dot = rest.indexOf('.');
+    const stepId = dot >= 0 ? rest.slice(0, dot) : rest;
+    const sub = dot >= 0 ? rest.slice(dot + 1) : '';
+    const step = results.get(stepId);
+    if (!step) return undefined;
+    // 子路径相对步骤结果解析：'output' → 产出本体，'output.url' → 产出的 url 字段
+    return sub ? getByPath(step, sub) : step.output;
+  }
+  return template;
+}
+
+function getByPath(obj: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>((acc, key) => {
+    if (acc && typeof acc === 'object') {
+      return (acc as Record<string, unknown>)[key];
+    }
+    return undefined;
+  }, obj);
+}
+
 @Injectable()
 export class OrchestratorService {
   private readonly logger = new Logger(OrchestratorService.name);
@@ -188,32 +231,7 @@ export class OrchestratorService {
     results: Map<string, StepResult>,
     ctxInput: Record<string, unknown>,
   ): unknown {
-    const m = template.match(/^\{\{(.+)\}\}$/);
-    if (!m) return template;
-    const path = (m[1] ?? '').trim();
-
-    if (path.startsWith('ctx.')) {
-      return this.getByPath(ctxInput, path.slice(4));
-    }
-    if (path.startsWith('steps.')) {
-      const rest = path.slice(6);
-      const dot = rest.indexOf('.');
-      const stepId = dot >= 0 ? rest.slice(0, dot) : rest;
-      const sub = dot >= 0 ? rest.slice(dot + 1) : '';
-      const step = results.get(stepId);
-      if (!step) return undefined;
-      return sub ? this.getByPath(step.output, sub) : step.output;
-    }
-    return template;
-  }
-
-  private getByPath(obj: unknown, path: string): unknown {
-    return path.split('.').reduce<unknown>((acc, key) => {
-      if (acc && typeof acc === 'object') {
-        return (acc as Record<string, unknown>)[key];
-      }
-      return undefined;
-    }, obj);
+    return resolveTemplateValue(template, results, ctxInput);
   }
 
   /** 切分文本用于分段生成 */

@@ -32,6 +32,23 @@ function pickStr(obj: Dict, keys: string[]): string {
   return '';
 }
 
+/**
+ * 按候选键取**真链接**。
+ *
+ * 上游个别字段会塞占位文案（红狐的 videoUrl 就干过这事），原样透传给前端后
+ * window.open 把中文当相对路径 → 打开 localhost/中文 → 路由兜底弹回首页。
+ * 这里只放行 http(s) / 协议相对地址，其余视为无链接。
+ */
+function pickUrl(obj: Dict, keys: string[]): string {
+  for (const k of keys) {
+    const v = obj[k];
+    if (typeof v !== 'string') continue;
+    const s = v.trim();
+    if (/^https?:\/\//i.test(s) || s.startsWith('//')) return s;
+  }
+  return '';
+}
+
 function pickNum(obj: Dict, keys: string[]): number {
   for (const k of keys) {
     const v = obj[k];
@@ -41,6 +58,23 @@ function pickNum(obj: Dict, keys: string[]): number {
     }
   }
   return 0;
+}
+
+/**
+ * 同 pickNum，但上游没给时返回 undefined。
+ *
+ * 计数字段不能用 0 兜底：「没有这项数据」和「这项数据是 0」是两回事，
+ * 前端要据此决定展示还是隐藏该指标。
+ */
+function pickNumOpt(obj: Dict, keys: string[]): number | undefined {
+  for (const k of keys) {
+    const v = obj[k];
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (typeof v === 'string' && v.trim() && Number.isFinite(Number(v))) {
+      return Number(v);
+    }
+  }
+  return undefined;
 }
 
 /** 嵌套取值：'a.b.c' */
@@ -189,7 +223,7 @@ export function toWork(
       ]) || undefined,
     coverUrl: cover || undefined,
     workUrl:
-      pickStr(raw, [
+      pickUrl(raw, [
         'shareUrl',
         'share_url',
         'shareURL',
@@ -201,29 +235,29 @@ export function toWork(
         'jumpUrl',
         'jump_url',
       ]) || undefined,
-    likeCount: pickNum(raw, [
+    likeCount: pickNumOpt(raw, [
       'likeCount',
       'like_count',
       'digg_count',
       'diggCount',
       'like',
     ]),
-    commentCount: pickNum(raw, ['commentCount', 'comment_count', 'comment']),
-    collectCount: pickNum(raw, [
+    commentCount: pickNumOpt(raw, ['commentCount', 'comment_count', 'comment']),
+    collectCount: pickNumOpt(raw, [
       'collectCount',
       'collect_count',
       'fav_count',
       'favCount',
       'favorite_count',
     ]),
-    shareCount: pickNum(raw, [
+    shareCount: pickNumOpt(raw, [
       'shareCount',
       'share_count',
       'forward_count',
       'forwardCount',
       'share',
     ]),
-    viewCount: pickNum(raw, [
+    viewCount: pickNumOpt(raw, [
       'viewCount',
       'view_count',
       'read_count',
@@ -268,7 +302,7 @@ export function toRankItem(raw: Dict, index: number): RankItem {
     authorFans:
       pickNum(raw, ['followerCount', 'follower_count', 'fansCount']) ||
       undefined,
-    likeCount: pickNum(raw, [
+    likeCount: pickNumOpt(raw, [
       'likeCount',
       'like_count',
       'digg_count',
@@ -277,8 +311,8 @@ export function toRankItem(raw: Dict, index: number): RankItem {
       'hot_score',
       'heat',
     ]),
-    commentCount: pickNum(raw, ['commentCount', 'comment_count']),
-    shareCount: pickNum(raw, ['shareCount', 'share_count', 'forward_count']),
+    commentCount: pickNumOpt(raw, ['commentCount', 'comment_count']),
+    shareCount: pickNumOpt(raw, ['shareCount', 'share_count', 'forward_count']),
     coverUrl:
       pickStr(raw, [
         'coverUrl',
@@ -290,14 +324,13 @@ export function toRankItem(raw: Dict, index: number): RankItem {
       str(dig(raw, 'wordCover.url_list.0')) ||
       undefined,
     workUrl:
-      pickStr(raw, [
+      pickUrl(raw, [
         'shareUrl',
         'share_url',
         'url',
         'link',
         'jumpUrl',
         'word_url',
-        'sentence_id',
       ]) || undefined,
     source: 'tikhub',
   };

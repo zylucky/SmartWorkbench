@@ -254,6 +254,13 @@ export const trackNodeSchema: z.ZodType<{
 );
 export type TrackNode = z.infer<typeof trackNodeSchema>;
 
+/**
+ * 互动指标全部 optional。
+ *
+ * 上游并非每个平台都返回全部指标（视频号/抖音的作品流都没有收藏数和浏览数），
+ * **不能用 default(0) 兜底**：那样前端无法区分「真实为 0」和「上游没给」，
+ * 会把缺失显示成 0 这种假数据。留 undefined 让渲染层决定是否展示。
+ */
 export const workSchema = z.object({
   id: z.string(),
   platform: z.string(),
@@ -263,11 +270,11 @@ export const workSchema = z.object({
   authorFans: z.number().optional(),
   coverUrl: z.string().optional(),
   workUrl: z.string().optional(),
-  likeCount: z.number().int().default(0),
-  commentCount: z.number().int().default(0),
-  collectCount: z.number().int().default(0),
-  shareCount: z.number().int().default(0),
-  viewCount: z.number().int().default(0),
+  likeCount: z.number().int().optional(),
+  commentCount: z.number().int().optional(),
+  collectCount: z.number().int().optional(),
+  shareCount: z.number().int().optional(),
+  viewCount: z.number().int().optional(),
   topics: z.array(z.string()).default([]),
   publishedAt: z.string().optional(),
 });
@@ -278,9 +285,10 @@ export const rankItemSchema = z.object({
   title: z.string(),
   author: z.string(),
   authorFans: z.number().optional(),
-  likeCount: z.number().int().default(0),
-  commentCount: z.number().int().default(0),
-  shareCount: z.number().int().default(0),
+  /** 同上：上游没返回就不填，前端不展示该指标 */
+  likeCount: z.number().int().optional(),
+  commentCount: z.number().int().optional(),
+  shareCount: z.number().int().optional(),
   /** 封面图（部分上游/降级源不返回） */
   coverUrl: z.string().optional(),
   workUrl: z.string().optional(),

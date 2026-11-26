@@ -80,7 +80,7 @@ const envSchema = z.object({
 
   VIDEO_BASE_URL: z.string().default(''),
   VIDEO_API_KEY: z.string().default(''),
-  VIDEO_MODEL: z.string().default('seedance-2.0'),
+  VIDEO_MODEL: z.string().default('doubao-seedance-2-0-mini-260615'),
   VIDEO_RESOLUTION: z.string().default('1080p'),
   VIDEO_DEFAULT_DURATION: z.coerce.number().int().default(5),
 

@@ -13,6 +13,7 @@ import {
   extractList,
   extractTotal,
   isInsufficientCredits,
+  mapSortToRedFox,
   toRankItem,
   toWork,
 } from './redfox-normalize';
@@ -44,7 +45,12 @@ export class RedFoxProvider extends BaseProvider {
     capabilities: ['hotspot.ranking', 'hotspot.works', 'content.extract'],
     operations: {
       'hotspot.ranking': ['dyDailyHot', 'sphDailyHot'],
-      'hotspot.works': ['sphAiFeed', 'sphSearchWork', 'dyWorksByCategory'],
+      'hotspot.works': [
+        'sphAiFeed',
+        'sphSearchWork',
+        'dyAiFeed',
+        'dyWorksByCategory',
+      ],
       'hotspot.categories': [],
       'content.extract': ['sphExtractCopy', 'dyExtractCopy'],
       'content.rewrite': [],
@@ -155,7 +161,28 @@ export class RedFoxProvider extends BaseProvider {
           },
         );
         return {
-          items: extractList(payload).map(toWork),
+          // 不能用 .map(toWork)：Array.map 会把下标当第二个参数，
+          // 正好落在 platform 上（toWork 第二个参数就是平台）
+          items: extractList(payload).map((it) => toWork(it, 'shipinhao')),
+          total: extractTotal(payload),
+        };
+      }
+
+      case 'dyAiFeed': {
+        // 抖音 AI 作品流：抖音侧唯一能按关键词拿「作品」（而非账号）的接口。
+        // 字段与视频号 AI 流几乎一致；注意上游不提供 url（url 恒为 null），
+        // 也没有排序参数 —— 排序由前端限制为「综合」，避免「点了没变化」。
+        const payload = await this.post(
+          opts,
+          '/story/api/parseWork/queryDyAiMsgs',
+          {
+            keyword: (data.keyword as string) ?? '',
+            pageNum: (data.page as number) ?? 1,
+            pageSize: (data.size as number) ?? 20,
+          },
+        );
+        return {
+          items: extractList(payload).map((it) => toWork(it, 'douyin')),
           total: extractTotal(payload),
         };
       }
@@ -167,13 +194,15 @@ export class RedFoxProvider extends BaseProvider {
           {
             // 官方参数名是 keyword（不是 key_word）
             keyword: (data.keyword as string) ?? '',
-            sort: (data.sort as string) ?? '综合',
+            // 上游按中文排序词取值（最新/最多点赞/最多收藏/综合），
+            // 不传或传错都会静默回退到默认序 —— 正是「点最新没变化」的老毛病
+            sort: mapSortToRedFox(data.sort),
             page: (data.page as number) ?? 1,
             size: (data.size as number) ?? 20,
           },
         );
         return {
-          items: extractList(payload).map(toWork),
+          items: extractList(payload).map((it) => toWork(it, 'shipinhao')),
           total: extractTotal(payload),
         };
       }
@@ -245,6 +274,9 @@ export class RedFoxProvider extends BaseProvider {
       dyDailyHot: 10,
       sphDailyHot: 10,
       dyWorksByCategory: 20,
+      // AI 作品流（视频号 / 抖音）与作品搜索同档
+      sphAiFeed: 5,
+      dyAiFeed: 5,
       sphSearchWork: 5,
       sphExtractCopy: 5,
       dyExtractCopy: 5,

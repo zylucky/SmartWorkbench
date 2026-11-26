@@ -253,12 +253,75 @@ test.describe('热点追踪页交互', () => {
     await expect(items.nth(3)).toHaveClass(/active/);
   });
 
+  test('公共筛选条同时作用于作品与热榜', async ({ page }) => {
+    const filter = page.locator('.hotspot-filter');
+    await expect(filter).toBeVisible();
+    await expect(filter.locator('.filter-label')).toHaveText('数据平台');
+
+    // 默认抖音：热榜标题右侧只读显示当前平台
+    await expect(page.locator('.rank-platform')).toHaveText('抖音');
+
+    // 切到视频号：没有官方日榜，右栏改为「推荐位」并带口径备注，日期行隐藏
+    await filter.locator('.el-radio-button', { hasText: '视频号' }).click();
+    await expect(page.locator('.rank-platform')).toHaveText('视频号');
+    await expect(page.locator('.col-rank .rank-date-line')).toHaveCount(0);
+
+    // 推荐内容依赖上游：拿不到时退化为空态，两种情况都算正常，
+    // 但只要拿到数据，就必须带「非官方排名」备注（不能让用户当官方榜）
+    await page
+      .locator('.col-rank .rank-item, .col-rank .el-empty')
+      .first()
+      .waitFor({ timeout: 45_000 });
+    if ((await page.locator('.col-rank .rank-item').count()) > 0) {
+      await expect(page.locator('.rank-notice')).toContainText('非官方排名');
+    } else {
+      await expect(
+        page.locator('.col-rank .el-empty__description'),
+      ).toContainText('视频号');
+    }
+
+    // 切回抖音：日期行回来
+    await filter.locator('.el-radio-button', { hasText: '抖音' }).click();
+    await expect(page.locator('.rank-platform')).toHaveText('抖音');
+    await expect(page.locator('.col-rank .rank-date-line')).toHaveCount(1);
+  });
+
+  test('抖音下排序按钮禁用并给出提示', async ({ page }) => {
+    // 抖音作品流上游没有排序参数：按钮必须禁掉，避免「点了没变化」
+    await expect(page.locator('.sort-hint')).toContainText('不支持排序');
+    await expect(
+      page
+        .locator('.col-toolbar .el-radio-button', { hasText: '最新' })
+        .locator('input'),
+    ).toBeDisabled();
+  });
+
+  test('作品区可加载更多（有更多数据时）', async ({ page }) => {
+    await page.waitForSelector('.col-works .work-card', { timeout: 40_000 });
+    const more = page.locator('.works-more .el-button');
+    if ((await more.count()) === 0) {
+      test.skip(true, '当前赛道数据不足一页，无可加载的下一页');
+    }
+    const before = await page.locator('.col-works .work-card').count();
+    await more.click();
+    await expect
+      .poll(async () => page.locator('.col-works .work-card').count(), {
+        timeout: 60_000,
+      })
+      .toBeGreaterThan(before);
+  });
+
   test('排序切换真实生效', async ({ page }) => {
-    const radio = page.locator('.el-radio-button__inner');
+    // 排序只有视频号数据源支持，先切过去
+    await page
+      .locator('.hotspot-filter .el-radio-button', { hasText: '视频号' })
+      .click();
+    // 限定在作品区工具栏内 —— 顶部筛选条也有 el-radio-button，避免点错
+    const radio = page.locator('.col-toolbar .el-radio-button__inner');
     await radio.nth(1).click();
-    await expect(page.locator('.el-radio-button.is-active')).toContainText(
-      '最新',
-    );
+    await expect(
+      page.locator('.col-toolbar .el-radio-button.is-active'),
+    ).toContainText('最新');
   });
 });
 
@@ -270,11 +333,11 @@ test.describe('服务配置页', () => {
   });
 
   test('Provider 列表与动态表单渲染', async ({ page }) => {
-    // 目录至少包含：红狐 / 大模型 / 语音合成 / 云端视频 / 本地合成 / 公开热榜降级源。
+    // 目录至少包含：热点数据源 / 大模型 / 语音合成 / 云端视频 / 本地合成 / 公开热榜降级源。
     // 不写死具体数量 —— 新增降级源时数量会变，但关键服务商不能少。
     await expect(page.locator('.catalog-item')).not.toHaveCount(0);
     for (const label of [
-      '红狐数据',
+      '热点数据源',
       '公开热榜（免费降级源）',
       '大模型（OpenAI 兼容）',
       '语音合成（云端）',

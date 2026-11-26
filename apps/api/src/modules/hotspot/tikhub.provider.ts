@@ -47,7 +47,12 @@ export class TikHubProvider extends BaseProvider {
     capabilities: ['hotspot.ranking', 'hotspot.works', 'content.extract'],
     operations: {
       'hotspot.ranking': ['dyDailyHot', 'sphDailyHot'],
-      'hotspot.works': ['sphAiFeed', 'sphSearchWork', 'dyWorksByCategory'],
+      'hotspot.works': [
+        'sphAiFeed',
+        'sphSearchWork',
+        'dyWorksByCategory',
+        'dyAiFeed',
+      ],
       'hotspot.categories': [],
       'content.extract': ['sphExtractCopy', 'dyExtractCopy'],
       'content.rewrite': [],
@@ -123,7 +128,10 @@ export class TikHubProvider extends BaseProvider {
       }
 
       // ── 抖音作品流（垂类推荐 / 首页推荐近似）──
-      case 'dyWorksByCategory': {
+      // dyAiFeed 是红狐侧的抖音作品流操作名，这里复用同一实现做降级，
+      // 否则红狐不可用时抖音作品会直接断掉。
+      case 'dyWorksByCategory':
+      case 'dyAiFeed': {
         const size = this.num(data.size, 16);
         const page = Math.max(1, this.num(data.page, 1));
         const category = `${this.str(data.category)}${this.str(data.track)}${this.str(data.keyword)}`;

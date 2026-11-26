@@ -218,9 +218,14 @@ export class PublicHotListProvider extends BaseProvider {
 }
 
 /** 安全取数字 */
-function num(v: unknown): number {
+/**
+ * 保留「上游没给」的取值：降级源大多只有热度值，
+ * 没有评论数/分享数，填 0 会让前端显示「评 0 享 0」这种假数据。
+ */
+function optNum(v: unknown): number | undefined {
+  if (v === null || v === undefined || v === '') return undefined;
   const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
+  return Number.isFinite(n) ? n : undefined;
 }
 
 /** 安全取字符串 */
@@ -259,9 +264,8 @@ export function parseBaiduHot(payload: unknown): RankItem[] {
       rank: items.length + 1,
       title,
       author: '百度热搜',
-      likeCount: num(row.hotScore),
-      commentCount: 0,
-      shareCount: 0,
+      // 百度热搜只给热度值，没有评论/分享 —— 不填，前端不展示这两项
+      likeCount: optNum(row.hotScore),
       workUrl: str(row.url) || undefined,
       source: '百度热搜',
     });
@@ -297,9 +301,9 @@ export function parseBilibiliPopular(payload: unknown): RankItem[] {
       rank: items.length + 1,
       title,
       author: str(owner.name),
-      likeCount: num(stat.like),
-      commentCount: num(stat.reply),
-      shareCount: num(stat.share),
+      likeCount: optNum(stat.like),
+      commentCount: optNum(stat.reply),
+      shareCount: optNum(stat.share),
       workUrl: bvid ? `https://www.bilibili.com/video/${bvid}` : undefined,
       source: '哔哩哔哩',
     });

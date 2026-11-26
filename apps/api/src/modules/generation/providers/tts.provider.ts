@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { asRecord } from '../../../common/utils/upstream';
 import {
   BaseProvider,
@@ -385,7 +387,8 @@ export class CloudTtsProvider extends BaseProvider {
     }
 
     if (operation === 'synthesize') {
-      return this.synthesize(opts, input);
+      const out = await this.synthesize(opts, input);
+      return this.withLocalUrl(out);
     }
 
     throw new ProviderError(
@@ -485,6 +488,27 @@ export class CloudTtsProvider extends BaseProvider {
     const fromInput = String(data.voiceId ?? '').trim();
     const fromConfig = String(opts.defaultVoice ?? '').trim();
     return fromInput || fromConfig || fallback;
+  }
+
+  /**
+   * 把合成产物落盘并补 url / localPath。
+   *
+   * 下游（字幕、合成成片）用 `{{steps.voice.output.url}}` 取音频，
+   * 只返回 base64 时这条链路接不上。这里返回**本地路径**：
+   * 本地 FFmpeg 合成直接可用；需要公网 URL 的上游（如数字人）会
+   * 据此报错提示启用对象存储，与 storage.upload 的本地兜底一致。
+   */
+  private async withLocalUrl(out: unknown): Promise<unknown> {
+    const data = asRecord(out);
+    const base64 = String(data.audioBase64 ?? '');
+    if (!base64) return out;
+    const buffer = Buffer.from(base64, 'base64');
+    // dist 与 src 目录深度一致，都是上跳 6 级到仓库根
+    const dir = resolve(__dirname, '../../../../../..', 'storage', 'uploads');
+    await mkdir(dir, { recursive: true });
+    const filePath = resolve(dir, `${Date.now()}-voice.mp3`);
+    await writeFile(filePath, buffer);
+    return { ...data, url: filePath, localPath: filePath };
   }
 
   private resolveVendor(opts: Record<string, string>): TtsVendor {

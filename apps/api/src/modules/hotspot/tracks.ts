@@ -76,7 +76,10 @@ export interface TrackDefinition {
  */
 export const TRACKS: TrackDefinition[] = [
   // —— 热门内容赛道 ——
-  { label: '小红书', upstream: '全部', group: '热门内容赛道' },
+  // 上游 category「全部」= 该平台全站热门。
+  // 早期这里叫「小红书」（历史遗留：当初只有小红书作品源），
+  // 现在作品来自抖音/视频号，名字很容易让人以为是小红书平台的数据 —— 改名为「全站热门」。
+  { label: '全站热门', upstream: '全部', group: '热门内容赛道' },
   { label: '财商理财', upstream: '财富理财', group: '热门内容赛道' },
   { label: '二次元', upstream: '二次元', group: '热门内容赛道' },
   { label: '身体健康', upstream: '身体锻炼', group: '热门内容赛道' },

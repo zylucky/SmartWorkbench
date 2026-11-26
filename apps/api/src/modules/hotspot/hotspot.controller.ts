@@ -35,7 +35,7 @@ export class HotspotController {
   ): Promise<unknown> {
     return this.hotspot.dailyRanking({
       platform: query.platform,
-      track: query.track || '小红书',
+      track: query.track || '全站热门',
       rankDate: query.rankDate,
       userId: 'demo',
       requestId: randomUUID(),

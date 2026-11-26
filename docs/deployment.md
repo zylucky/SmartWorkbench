@@ -548,7 +548,7 @@ Nginx 需要把 `Set-Cookie` 正常透传（默认即可），并确保 `Host` �
 | 红狐（热点追踪） | API Key、API 域名 | 按积分计费，新账号有免费额度 |
 | 大模型 | API Key、Base URL、模型 | 任何 OpenAI 兼容端点 |
 | 语音合成 | API Key、AppKey、域名、音色 | 阿里云 NLS 的 AppKey 是项目 AppKey，不是 AppSecret |
-| 文生视频 | 服务商、API Key、接入点 ID | 火山引擎填接入点 ID（如 `doubao-seedance-1-0-pro-250528`） |
+| 文生视频 | 服务商、API Key、接入点 ID | 火山引擎填接入点 ID（如 `doubao-seedance-2-0-mini-260615`） |
 
 **不配任何 Key 也能跑**：热点追踪自动降级到免 Key 的公开热榜，
 成片自动生成示例素材。生产环境建议至少配一个 LLM + 一个 TTS。

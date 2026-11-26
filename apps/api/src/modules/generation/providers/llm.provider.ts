@@ -82,7 +82,7 @@ export class OpenAICompatProvider extends BaseProvider {
         required: true,
         defaultValue: 'deepseek-flash',
         helpText:
-          '按服务商填写。DeepSeek: deepseek-flash（deepseek-chat/reasoner 已于 2026-07 下线）｜ 通义: qwen-plus ｜ 智谱: glm-4-flash',
+          '按服务商填写。DeepSeek: deepseek-flash（deepseek-chat/reasoner 已于 2026-07 下线）｜ 豆包: doubao-seed-2-1-lite-260915（有免费额度）｜ 通义: qwen-plus ｜ 智谱: glm-4-flash',
       },
       {
         key: 'temperature',

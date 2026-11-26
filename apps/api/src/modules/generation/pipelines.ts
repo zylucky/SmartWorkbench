@@ -136,6 +136,7 @@ export const PIPELINE_ONE_STOP: Pipeline = {
         visuals: '{{steps.visual.output}}',
         subtitle: '{{steps.subtitle.output}}',
         script: '{{steps.script.output}}',
+        audioDuration: '{{steps.voice.output.durationSec}}',
         bgm: '{{ctx.bgm}}',
         aspectRatio: '{{ctx.aspectRatio}}',
       },

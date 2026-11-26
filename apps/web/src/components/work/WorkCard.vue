@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus';
+import { CopyDocument, Link } from '@element-plus/icons-vue';
 import { formatCount } from '@/utils/format';
+import { copyText } from '@/utils/clipboard';
 import type { Work } from '@shuzi/contracts';
 
 /**
@@ -23,33 +25,41 @@ defineEmits<{
 }>();
 
 /**
- * 六项指标。
+ * 互动指标 —— **上游给了才展示**。
  *
- * 注意「互动量」是**各项互动之和**（点赞+评论+收藏+分享），
- * 不是评论数 —— 早前误用了 commentCount，导致「互动量」和「评论」显示同一个数。
+ * 两个平台的作品流都不返回收藏数和浏览数，早期用 default(0) 兜底会显示
+ * 「收藏 0」「浏览 0」，看起来像真实数据。现在契约里统一留 undefined，
+ * 这里直接跳过没有的项（真实为 0 的仍会显示 0）。
  *
- * 「浏览」很多平台不返回，为 0 时显示「—」而不是「0」，
- * 避免用户误以为数据确实是 0。
+ * 「互动」是派生值（点赞+评论+收藏+分享），只要有任一原始指标就展示，
+ * 缺的按 0 计入。
  */
 const metrics = computed(() => {
   const w = props.work;
-  const engagement =
-    (w.likeCount ?? 0) +
-    (w.commentCount ?? 0) +
-    (w.collectCount ?? 0) +
-    (w.shareCount ?? 0);
+  const parts = [w.likeCount, w.commentCount, w.collectCount, w.shareCount];
+  const hasAny = parts.some((n) => n !== undefined && n !== null);
 
-  const dash = (n: number | undefined): string =>
-    n === undefined || n === null ? '—' : formatCount(n);
+  const out: Array<{ label: string; value: string; icon: string }> = [];
+  const push = (label: string, icon: string, n?: number): void => {
+    if (n === undefined || n === null) return;
+    out.push({ label, icon, value: formatCount(n) });
+  };
 
-  return [
-    { label: '点赞', value: dash(w.likeCount), icon: 'Star' },
-    { label: '互动', value: formatCount(engagement), icon: 'Histogram' },
-    { label: '评论', value: dash(w.commentCount), icon: 'ChatLineRound' },
-    { label: '收藏', value: dash(w.collectCount), icon: 'Collection' },
-    { label: '分享', value: dash(w.shareCount), icon: 'Share' },
-    { label: '浏览', value: dash(w.viewCount), icon: 'View' },
-  ];
+  push('点赞', 'Star', w.likeCount);
+  if (hasAny) {
+    const engagement = parts.reduce<number>((sum, n) => sum + (n ?? 0), 0);
+    out.push({
+      label: '互动',
+      icon: 'Histogram',
+      value: formatCount(engagement),
+    });
+  }
+  push('评论', 'ChatLineRound', w.commentCount);
+  push('收藏', 'Collection', w.collectCount);
+  push('分享', 'Share', w.shareCount);
+  push('浏览', 'View', w.viewCount);
+
+  return out;
 });
 
 /** 封面加载失败（外链防盗链/失效很常见），落到占位图而不是浏览器碎图标 */
@@ -61,13 +71,40 @@ function onImgError(): void {
 
 const showPlaceholder = computed(() => !props.work.coverUrl || imgFailed.value);
 
-function openWork(): void {
-  if (props.work.workUrl) {
-    window.open(props.work.workUrl, '_blank', 'noopener');
+/**
+ * 有没有可打开的作品链接。
+ *
+ * 抖音：后端用 aweme_id 拼 `douyin.com/video/{id}`，能开；
+ * 视频号：微信侧没有公开 web 播放页（channels 接口一律「非法请求」），没有链接。
+ */
+const hasLink = computed(() => {
+  const u = props.work.workUrl;
+  return !!u && /^https?:\/\//i.test(u);
+});
+
+/** 有链接用「外链」图标，没有链接（视频号）用「复制」图标，一眼看出点下去会发生什么 */
+const openIcon = computed(() => (hasLink.value ? Link : CopyDocument));
+
+async function openWork(): Promise<void> {
+  const url = props.work.workUrl;
+  // 防御：脏数据（占位文案/相对路径）会被浏览器按 localhost 解析，
+  // 表现为「跳到 localhost 又弹回热点首页」。只放行真链接。
+  if (hasLink.value && url) {
+    window.open(url, '_blank', 'noopener');
     return;
   }
-  // 上游没回链接时不能「点了没反应」，明确告知原因
-  ElMessage.info('该作品未提供可打开的链接（上游未返回地址）');
+  // 视频号没有可打开地址：退化为复制标题，用户粘到视频号搜索即可定位作品
+  const title = props.work.title?.trim();
+  if (!title) {
+    ElMessage.info('该作品没有标题，无法复制');
+    return;
+  }
+  const ok = await copyText(title);
+  ElMessage[ok ? 'success' : 'info'](
+    ok
+      ? '已复制标题，粘贴到视频号搜索即可找到该作品'
+      : '该作品没有可打开的链接，请手动选中标题复制',
+  );
 }
 </script>
 
@@ -111,16 +148,22 @@ function openWork(): void {
       <!-- 操作区推到底部：标签数量不同的卡片底部也不留空 -->
       <div class="footer">
         <div class="actions">
-          <el-button size="small" text @click.stop="openWork"
-            >打开作品</el-button
+          <!-- 第一动作：描边主色 + 图标，和「收藏」的灰框区分开；
+               但不用实心蓝——实心留给真正的核心动作「AI解析生成文案」 -->
+          <el-button
+            size="small"
+            class="btn-open"
+            :icon="openIcon"
+            @click.stop="openWork"
           >
+            {{ hasLink ? '打开作品' : '复制标题' }}
+          </el-button>
           <el-button size="small" plain @click.stop="$emit('collect', work)">
             收藏
           </el-button>
           <el-button
             size="small"
             type="primary"
-            plain
             @click.stop="$emit('extract', work)"
           >
             AI解析生成文案
@@ -261,7 +304,10 @@ function openWork(): void {
 
 .metrics {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* 指标项数不固定（上游只返回点赞/评论/分享时是 4 项，
+     全返回才是 6 项），用 auto-fit 让它自己排均衡的列数，
+     避免「3 列 + 第二行孤零零 1 项」的参差。 */
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   gap: 10px 14px;
   padding: 12px 0;
   border-top: 1px solid #f2f3f5;
@@ -311,5 +357,28 @@ function openWork(): void {
 
 .actions {
   flex: 0 0 auto;
+}
+
+/**
+ * 「打开作品 / 复制标题」：描边主色按钮（白底 + 蓝框 + 蓝字 + 图标）。
+ *
+ * 卡片底部三档层级：
+ *   实心蓝（AI解析生成文案，核心动作）> 描边蓝（打开作品）> 灰框（收藏）
+ * 所以这里**不加底色**，否则会和实心主按钮抢视觉重心。
+ *
+ * 用 Element Plus 的按钮 CSS 变量覆盖，而不是直接写 color/border ——
+ * `.el-button--default:hover` 的特异性比单个 class 高，直写会被压掉，
+ * 表现就是「悬停时又变回灰框」。
+ */
+.btn-open {
+  --el-button-text-color: #2b5aed;
+  --el-button-bg-color: #ffffff;
+  --el-button-border-color: #c9d7fc;
+  --el-button-hover-text-color: #1f47c9;
+  --el-button-hover-bg-color: #f2f6ff;
+  --el-button-hover-border-color: #2b5aed;
+  --el-button-active-text-color: #1f47c9;
+  --el-button-active-bg-color: #e6eeff;
+  --el-button-active-border-color: #1f47c9;
 }
 </style>

@@ -34,7 +34,7 @@ import {
  *
  * ## 模型名
  *
- * 火山引擎要填的是**接入点 ID**（形如 doubao-seedance-1-0-pro-250528），不是模型名。
+ * 火山引擎要填的是**接入点 ID**（形如 doubao-seedance-2-0-mini-260615），不是模型名。
  * 所以 model 用文本框而不是固定下拉。
  */
 
@@ -363,15 +363,27 @@ export class CloudVideoProvider extends BaseProvider {
         required: true,
         defaultValue: '',
         // 只列当前服务商的模型，避免把火山的模型选到阿里云上
+        // 火山 Model ID 必须带完整版本后缀（如 -250428），缺后缀会 404「模型不存在」
         options: [
+          // 2026-11 实测（对 ark API 发非法参数请求看错误码，不扣费）：
+          // 1.0 全系 EOS 2026-11-24 已关停（InvalidEndpointOrModel.NotFound），
+          // 2.0/2.5 在售但需逐个开通（ModelNotOpen）。
+          // 按「零余额能不能用」排序：2.0 系列有官方免费额度（安心体验下用完自动暂停不扣费），
+          // 2.5 开通门槛高（需余额>200 或资源包），充值开通后直接在下拉选中即可。
           {
-            label: 'doubao-seedance-1-0-pro-250528',
-            value: 'doubao-seedance-1-0-pro-250528',
+            label: 'doubao-seedance-2-0-mini-260615（2.0 mini · 免费额度可用）',
+            value: 'doubao-seedance-2-0-mini-260615',
             when: { field: 'vendor', values: ['volcengine'] },
           },
           {
-            label: 'doubao-seedance-1-0-lite',
-            value: 'doubao-seedance-1-0-lite',
+            label: 'doubao-seedance-2-0-fast-260128（2.0 fast · 免费额度可用）',
+            value: 'doubao-seedance-2-0-fast-260128',
+            when: { field: 'vendor', values: ['volcengine'] },
+          },
+          {
+            label:
+              'doubao-seedance-2-5-260628（2.5 · 充值开通后可用，需余额>200）',
+            value: 'doubao-seedance-2-5-260628',
             when: { field: 'vendor', values: ['volcengine'] },
           },
           {
@@ -402,7 +414,7 @@ export class CloudVideoProvider extends BaseProvider {
         ],
         allowCustom: true,
         helpText:
-          '只列当前服务商的模型；火山自建接入点、私有部署模型可直接输入 ID',
+          '只列当前服务商的模型；火山 2.0 系列有免费额度（安心体验下不扣费），2.5 需充值开通。自建接入点、私有部署模型可直接输入 ID',
       },
       {
         key: 'resolution',
@@ -493,9 +505,25 @@ export class CloudVideoProvider extends BaseProvider {
 
       const text = await resp.text();
       if (!resp.ok) {
+        // 上游错误码能区分两种 404：NotFound（ID 写错/型号已下线）vs ModelNotOpen（在售但没开通）
+        const upstream = text.slice(0, 300);
+        let msg: string;
+        if (resp.status === 404 && upstream.includes('ModelNotOpen')) {
+          msg =
+            '模型未开通：该型号在售但本账号还没开通，请到方舟「模型广场」开通后重试';
+        } else if (resp.status === 404) {
+          msg =
+            '模型不存在：Model ID 写错或该型号已下线，请到方舟「模型广场」核对完整 Model ID（含日期后缀）；注意 Seedance 1.0 系列已于 2026-11-24 下线，请换 2.0/2.5 系列';
+        } else if (resp.status === 401 || resp.status === 403) {
+          msg = upstream.includes('format')
+            ? 'API Key 格式不对：保存的值不是方舟 API Key，请到方舟「API Key 管理」复制完整 Key 重新粘贴'
+            : '方舟鉴权失败或模型未开通：请检查 API Key 并确认模型已开通';
+        } else {
+          msg = `视频生成接口返回 ${resp.status}`;
+        }
         throw new ProviderError(
           mapHttpStatus(resp.status),
-          `视频生成接口返回 ${resp.status}`,
+          msg,
           this.descriptor.id,
           'video.generate',
           resp.status >= 500 || resp.status === 429,
