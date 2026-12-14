@@ -2,7 +2,7 @@
   "name": "@shuzi/api",
   "version": "0.1.0",
   "description": "智能工作台后端：Provider Registry + 热点追踪 + 编排引擎 + 渲染队列",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "dev": "nest start --watch",

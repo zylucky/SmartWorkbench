@@ -2,7 +2,7 @@
   "name": "@shuzi/web",
   "version": "0.1.0",
   "description": "智能工作台前端：热点追踪 / 一站式生成 / 成片 / 服务配置",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {

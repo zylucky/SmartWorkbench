@@ -2,7 +2,7 @@
   "name": "@shuzi/contracts",
   "version": "0.1.0",
   "description": "平台统一契约：Zod schema + Provider 抽象。前后端唯一真源。",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "type": "commonjs",
   "main": "./dist/index.js",

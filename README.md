@@ -652,3 +652,11 @@ Provider 内部会轮询到视频地址再返回，下游合成直接用该地�
 | [AiToEarn](https://github.com/yikart/AiToEarn)                      | 28.3k  | MIT  | 能力路由链编辑器 UI                                  |
 
 均为「借鉴设计决策，代码自己实现」，未复制任何源码。
+
+## 许可
+
+本项目以 [MIT](LICENSE) 协议开源，Copyright (c) 2026 zylucky。
+
+- 第三方依赖的许可见各包 `package.json` 与 [可行性方案](docs/feasibility.md) 的采纳清单
+- 热点数据来自第三方 API（红狐 / TikHub），使用时需遵守其服务条款；本仓库不附带任何数据
+- 生成/分发等功能涉及的平台账号与内容合规，由部署者自行负责
