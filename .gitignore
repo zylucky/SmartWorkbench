@@ -67,13 +67,16 @@ apps/web/e2e/**/error-context.md
 
 # 模型权重与素材缓存（体积大，不入库）
 apps/api/storage/
+apps/storage/
 deploy/duix/models/
 deploy/duix/config/
 uploads/
 
 # 根目录的成片工作区与素材库
 # （示例素材由应用启动时自动生成，不属于源码）
-storage/
+# 注意必须只忽略**根目录**的 storage/ —— 写裸 `storage/` 会连
+# apps/api/src/modules/storage/ 里的对象存储源码一起忽略（曾导致干净克隆构建失败）
+/storage/
 
 # 旧版组件存档（只在迁移期保留，不入库）
 .archive/
