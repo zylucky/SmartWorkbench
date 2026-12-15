@@ -9,12 +9,34 @@
 
 ## 快速开始
 
-**先对号入座** —— 本地开发和服务器部署是两套流程：
+**先对号入座** —— 本地开发、服务器部署、在线演示是三套流程：
 
-| 你的情况                    | 走哪条                                                       |
-| --------------------------- | ------------------------------------------------------------ |
-| 本地改代码、调接口、写样式  | [本地开发](#本地开发)（三条路径任选，**都不强制装 Docker**） |
-| 部署到阿里云 / 腾讯云服务器 | [生产部署](#生产部署) → 详见 [部署方案](docs/deployment.md)  |
+| 你的情况                          | 走哪条                                                                                         |
+| --------------------------------- | ---------------------------------------------------------------------------------------------- |
+| 只是想看效果 / 把链接发给别人演示 | [在线演示（GitHub Codespaces）](#在线演示github-codespaces)（免费，约 5–8 分钟起，免本机环境） |
+| 本地改代码、调接口、写样式        | [本地开发](#本地开发)（三条路径任选，**都不强制装 Docker**）                                   |
+| 部署到阿里云 / 腾讯云服务器       | [生产部署](#生产部署) → 详见 [部署方案](docs/deployment.md)                                    |
+
+---
+
+### 在线演示（GitHub Codespaces）
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/zylucky/SmartWorkbench?quickstart=1)
+
+点上面的徽章（或仓库 Code → Codespaces → Create codespace on main），终端会自动执行
+`.devcontainer/post-create.sh`：生成随机口令 → 构建镜像 → 迁移 → 起 postgres/redis/api/web（约 5–8 分钟），
+最后打印演示账号和 `https://<codespace>-8080.app.github.dev` 地址。
+
+| 项           | 说明                                                                                   |
+| ------------ | -------------------------------------------------------------------------------------- |
+| 免费额度     | 个人账号 120 核时/月（2 核机器 ≈ 60 小时），超出直接停用不扣费                         |
+| 对外端口     | 只暴露 8080（Postgres / Redis / API 都在内网）；需确认 PORTS 面板里 8080 为 **Public** |
+| 演示账号     | `demo`（operator，可演示生成/成片），口令随机生成并打印在终端                          |
+| 没配 Key 时  | 热点走免 Key 降级源可正常浏览；生成/成片提示「未配置服务商」                           |
+| 注入真实 Key | 仓库 Settings → Codespaces secrets 配好后执行 `bash .devcontainer/sync-secrets.sh`     |
+| 停止         | 终端 `gh codespace stop -c "$CODESPACE_NAME"` 或 GitHub Codespaces 列表里 Stop         |
+
+完整步骤、账号说明、额度与排查：[docs/demo.md](docs/demo.md)。
 
 ---
 
@@ -343,6 +365,7 @@ Gitee Go 的流水线配置与 GitHub Actions YAML 不同，需要单独写一�
 | **[用户使用手册](docs/user-manual.md)**                | **面向使用者的完整说明（含截图）：登录会话、热点/生成/成片、服务配置、账号角色、FAQ**；`node scripts/build-manual.mjs` 可生成单文件 HTML 阅读版 |
 | [测试用例](docs/test-cases.md)                         | 全站功能测试用例（11 模块约 95 条）与缺陷分级                                                                                                   |
 | [TikHub 接入方案](docs/tikhub-integration-plan.md)     | 备用数据源适配器设计、端点映射、成本与实施记录                                                                                                  |
+| **[在线演示（Codespaces）](docs/demo.md)**             | **GitHub Codespaces 免费起完整演示环境**：一键脚本、public 端口分享、演示账号、真实 Key 注入、额度与排查                                        |
 
 > **手册维护约定**：`docs/user-manual.md` 是功能说明的唯一来源，任何新增/变更功能都要同步更新它，
 > 然后执行 `node scripts/build-manual.mjs` 重新生成 `docs/user-manual.html`（图片 base64 内嵌，可直接发人或打印 PDF）。
@@ -415,6 +438,8 @@ shuzi/
 │  ├─ src/components/          作品卡片 + 解析弹窗
 │  └─ e2e/                     45 条端到端 + 样式回归测试
 ├─ deploy/docker-compose.yml   postgres/redis/minio（纯 CPU）
+├─ deploy/docker-compose.demo.yml 演示编排（Codespaces / 小主机，只起 postgres/redis/api/web）
+├─ .devcontainer/              Codespaces 演示环境（post-create 自动构建→迁移→起服务→建演示账号）
 ├─ scripts/setup-windows.ps1   Windows 一键环境准备（WSL2 + Docker + 镜像源）
 ├─ prototype/                  ★ 可交互产品原型（index.html + 说明）
 └─ vendor/                     采纳项目的 fork（含 UPSTREAM.md 规范）

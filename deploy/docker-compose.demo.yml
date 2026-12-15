@@ -1,0 +1,147 @@
+# 演示编排 —— GitHub Codespaces（也适用于任意 2C4G 以上的 Linux 小主机）
+#
+# 与 deploy/docker-compose.prod.yml 的区别：
+#   - 只起 4 个必需服务（postgres / redis / api / web），不带 funasr / minio
+#   - api 限 1.5G 内存：FFmpeg 出片峰值不会把 8GB 的 codespace 吃满
+#   - web 映射到 8080：Codespaces 里只需把这一个端口设为 Public
+#   - 口令全部来自 .env.demo（由 .devcontainer/post-create.sh 随机生成，不入库）
+#
+# 一般不需要手工执行 —— 由 .devcontainer/post-create.sh 驱动。
+# 手工常用：
+#   docker compose --env-file .env.demo -f deploy/docker-compose.demo.yml up -d
+#   docker compose --env-file .env.demo -f deploy/docker-compose.demo.yml down -v
+
+name: shuzi-demo
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-shuzi}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?缺少 POSTGRES_PASSWORD（.env.demo 由 post-create.sh 生成）}
+      POSTGRES_DB: ${POSTGRES_DB:-shuzi}
+      TZ: Asia/Shanghai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-shuzi} -d ${POSTGRES_DB:-shuzi}',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    expose:
+      - '5432'
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly no
+      --requirepass ${REDIS_PASSWORD:?缺少 REDIS_PASSWORD（.env.demo）}
+      --maxmemory 256mb
+      --maxmemory-policy noeviction
+    mem_limit: 256m
+    healthcheck:
+      test:
+        ['CMD-SHELL', 'redis-cli -a "${REDIS_PASSWORD}" ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    expose:
+      - '6379'
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+      args:
+        APT_MIRROR: ${APT_MIRROR:-deb.debian.org}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+        PRISMA_ENGINES_MIRROR: ${PRISMA_ENGINES_MIRROR:-https://binaries.prisma.sh}
+    image: shuzi/api:demo
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Shanghai
+      PORT: '3000'
+      DB_REQUIRED: 'true'
+      REDIS_REQUIRED: 'true'
+      DATABASE_URL: postgresql://${POSTGRES_USER:-shuzi}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-shuzi}?connect_timeout=5
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      PROVIDER_MASTER_KEY: ${PROVIDER_MASTER_KEY:?缺少 PROVIDER_MASTER_KEY（.env.demo）}
+      SUPER_ADMIN_USERNAME: ${SUPER_ADMIN_USERNAME:?缺少 SUPER_ADMIN_USERNAME}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:?缺少 SUPER_ADMIN_PASSWORD}
+      SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-240}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+      # 同源部署（web 反代 /api），不需要额外 CORS
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      COMPOSE_WORK_DIR: /app/storage/work
+      MATERIAL_ROOT: /app/storage/materials
+      # 演示账号参数：仅 post-create.sh 里的建号脚本使用
+      DEMO_USERNAME: ${DEMO_USERNAME:-demo}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      DEMO_ROLE: ${DEMO_ROLE:-operator}
+      # 可选：对象存储（留空落本地卷）
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:-}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-}
+      STORAGE_REGION: ${STORAGE_REGION:-}
+      # 可选：服务商 Key（默认全空 —— 热点走免 Key 降级源，生成提示未配置）
+      REDFOX_API_KEY: ${REDFOX_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      TTS_BASE_URL: ${TTS_BASE_URL:-}
+      TTS_API_KEY: ${TTS_API_KEY:-}
+      TTS_APPID: ${TTS_APPID:-}
+      VIDEO_BASE_URL: ${VIDEO_BASE_URL:-}
+      VIDEO_API_KEY: ${VIDEO_API_KEY:-}
+      VIDEO_MODEL: ${VIDEO_MODEL:-}
+    volumes:
+      - appdata:/app/storage
+    mem_limit: 1536m
+    expose:
+      - '3000'
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '2'
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+    image: shuzi/web:demo
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - '${WEB_PORT:-8080}:80'
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '2'
+
+volumes:
+  pgdata:
+  redisdata:
+  appdata:

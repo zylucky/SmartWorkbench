@@ -13,6 +13,10 @@ node_modules/
 .env.production.*
 !deploy/.env.production.example
 
+# Codespaces 演示环境（随机口令与主密钥，由 post-create.sh 生成，绝不入库）
+.env.demo
+.env.demo.*
+
 # 构建产物
 dist/
 build/
