@@ -15,8 +15,12 @@ node_modules
 !deploy/.env.production.example
 
 # 本地产物
-storage
-**/storage
+# 注意：必须精确到运行期目录，不能写 storage / **/storage
+# —— 否则会把源码 apps/api/src/modules/storage/ 排出构建上下文，
+#    镜像里缺 StorageModule，nest build 报 TS2307（干净克隆也必现）
+/storage
+/apps/api/storage
+/apps/storage
 coverage
 **/coverage
 apps/web/playwright-report
